@@ -1,0 +1,2 @@
+import type { DepartmentModule } from "../types";
+export const bdc: DepartmentModule = { code: "BDC", name: "Business Development & Commercial", area: "Commercial", icon: "briefcase", summary: "Commercial pipeline, proposals, contracts and customer commitments.", categories: ["Lead & opportunity", "Proposal", "Commercial review", "Customer commitment", "Partnership"], workflows: ["Opportunity qualification", "Proposal approval", "Commercial handover"] };

@@ -1,0 +1,2 @@
+import type { DepartmentModule } from "../types";
+export const svc: DepartmentModule = { code: "SVC", name: "Service, O&M & AMC", area: "Operations", icon: "wrench", summary: "Service requests, maintenance commitments and customer follow-up.", categories: ["Service request", "Preventive maintenance", "Breakdown", "AMC renewal", "Customer follow-up"], workflows: ["Service request", "Maintenance visit", "Escalation & closure"] };

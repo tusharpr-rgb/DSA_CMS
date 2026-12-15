@@ -1,0 +1,2 @@
+import type { DepartmentModule } from "../types";
+export const dsa: DepartmentModule = { code: "DSA", name: "Digital Systems & Automation", area: "Corporate", icon: "cpu", summary: "System requests, access reviews, integrations and automation delivery.", categories: ["Access request", "System change", "Integration", "Automation", "Incident"], workflows: ["Access provisioning", "Change review", "Incident response"] };

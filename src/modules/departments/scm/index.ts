@@ -1,0 +1,2 @@
+import type { DepartmentModule } from "../types";
+export const scm: DepartmentModule = { code: "SCM", name: "Supply Chain", area: "Operations", icon: "boxes", summary: "Procurement, supplier coordination, inventory and delivery tracking.", categories: ["Purchase request", "Supplier review", "Purchase order", "Inventory", "Logistics"], workflows: ["Purchase request", "Supplier qualification", "Delivery follow-up"] };

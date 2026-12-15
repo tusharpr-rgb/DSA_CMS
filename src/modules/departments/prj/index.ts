@@ -1,0 +1,2 @@
+import type { DepartmentModule } from "../types";
+export const prj: DepartmentModule = { code: "PRJ", name: "Projects (Execution)", area: "Delivery", icon: "building", summary: "Project execution actions, site coordination and delivery milestones.", categories: ["Site action", "Milestone", "Quality observation", "Handover", "Change request"], workflows: ["Site action tracking", "Quality closure", "Project handover"] };

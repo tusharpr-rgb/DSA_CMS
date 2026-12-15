@@ -1,0 +1,2 @@
+import type { DepartmentModule } from "../types";
+export const eng: DepartmentModule = { code: "ENG", name: "Engineering & Design", area: "Engineering", icon: "settings", summary: "Engineering deliverables, design reviews and controlled revisions.", categories: ["Design package", "Drawing review", "Calculation", "Technical query", "Revision"], workflows: ["Design submission", "Technical review", "Revision approval"] };

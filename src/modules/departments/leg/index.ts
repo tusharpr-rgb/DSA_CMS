@@ -1,0 +1,2 @@
+import type { DepartmentModule } from "../types";
+export const leg: DepartmentModule = { code: "LEG", name: "Legal & Contracts", area: "Corporate", icon: "scale", summary: "Contract reviews, obligations, legal requests and controlled approvals.", categories: ["Contract review", "Legal request", "Obligation", "Claim", "Compliance"], workflows: ["Contract review", "Obligation tracking", "Legal approval"] };
