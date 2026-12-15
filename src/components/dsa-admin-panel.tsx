@@ -54,6 +54,7 @@ const navItems: NavItem[] = [
   { label: "Integrations", icon: Network },
   { label: "System Monitoring", icon: Gauge },
   { label: "Activity & Audit Logs", icon: History },
+  { label: "Exit Process", icon: LogOut },
   { label: "Settings", icon: Settings },
 ];
 
@@ -233,7 +234,7 @@ export function DsaAdminPanel({ user }: { user: { id: string; name: string; emai
       </div>
       <nav className="sidebar-scroll min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-2 pb-3 pt-6">
         {!collapsed && <div className="px-3 pb-2 text-[9px] font-semibold uppercase tracking-[.16em] text-slate-400">Platform</div>}
-        {navItems.map(({ label, icon: Icon }) => <button key={label} title={collapsed ? label : undefined} onClick={() => navigate(label)} className={`mb-1 flex h-10 w-full items-center gap-2.5 px-2.5 text-left text-[11px] transition ${active === label || (selectedDepartment && label === "Department Workspaces") ? theme === "dark" ? "bg-[#202c41] font-semibold text-white" : "bg-[#fff2f2] font-semibold text-[#b81720]" : "text-slate-600 hover:bg-slate-50"} ${collapsed ? "justify-center" : ""}`}><Icon size={16} className="shrink-0"/>{!collapsed && <span className="min-w-0 truncate">{label}</span>}</button>)}
+        {navItems.map(({ label, icon: Icon }) => <button key={label} title={collapsed ? label : undefined} onClick={() => label === "Exit Process" ? window.location.assign("/exit-process") : navigate(label)} className={`mb-1 flex h-10 w-full items-center gap-2.5 px-2.5 text-left text-[11px] transition ${active === label || (selectedDepartment && label === "Department Workspaces") ? theme === "dark" ? "bg-[#202c41] font-semibold text-white" : "bg-[#fff2f2] font-semibold text-[#b81720]" : "text-slate-600 hover:bg-slate-50"} ${collapsed ? "justify-center" : ""}`}><Icon size={16} className="shrink-0"/>{!collapsed && <span className="min-w-0 truncate">{label}</span>}</button>)}
       </nav>
       <div className={`border-t border-slate-100 p-3 ${collapsed ? "flex flex-col items-center gap-3" : "space-y-2"}`}>
         <button type="button" title={pinMode === "compact" ? "Unpin compact sidebar" : pinMode === "expanded" ? "Unpin expanded sidebar" : "Pin sidebar compact"} aria-label={pinMode === "compact" ? "Unpin compact sidebar" : pinMode === "expanded" ? "Unpin expanded sidebar" : "Pin sidebar compact"} aria-pressed={pinMode !== "auto"} onClick={() => { if (pinMode === "auto") { setPinMode("compact"); setCollapsed(true); } else { setPinMode("auto"); if (pinMode === "expanded") setCollapsed(true); } }} className={`hidden h-8 items-center gap-2 text-slate-500 transition hover:bg-slate-50 hover:text-slate-900 lg:flex ${collapsed ? "w-8 justify-center" : "w-full px-2"}`}><Pin size={14} className={pinMode !== "auto" ? "fill-current text-[#d71920]" : ""}/>{!collapsed && <span className="text-[10px]">{pinMode === "compact" ? "Pinned compact" : pinMode === "expanded" ? "Pinned open" : "Pin sidebar compact"}</span>}</button>

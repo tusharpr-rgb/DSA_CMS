@@ -11,6 +11,7 @@ import { UserAccessPanel } from "@/components/user-access-panel";
 import { DepartmentRequests } from "@/components/department-requests";
 import { ProfilePage } from "@/components/profile-page";
 import { PageTransitionLoader } from "@/components/common/page-transition-loader";
+import { ExitProcessWorkspace } from "@/components/exit-process-workspace";
 import { useSystemTheme } from "@/lib/use-system-theme";
 import { normalizeWorkspaceTabs, readWorkspaceTabs, workspaceNavigationStorageKey, type WorkspaceTab } from "@/lib/workspace-navigation";
 
@@ -29,6 +30,10 @@ const statusMap: Record<string, WorkItem["status"]> = {
 
 export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = false }: { user: User; initialDepartmentCode?: string; assignedOnly?: boolean }) {
   const isAdmin = user.permissions.includes("platform.manage");
+  const canAccessExit = isAdmin || (
+    initialDepartmentCode.toUpperCase() === "HRA" &&
+    (user.permissions.includes("hr.tasks.read") || user.permissions.includes("department.tasks.read"))
+  );
   const theme = useSystemTheme();
   const [view, setView] = useState<View>("overview");
   const [department, setDepartment] = useState<Department>(departmentModules.find((x) => x.code === initialDepartmentCode) || departmentModules.find((x) => x.code === "HRA")!);
@@ -167,7 +172,8 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
     ...(isAdmin ? [{ key: "platform" as View, label: "Platform setup", icon: Settings2 }] : []),
   ];
 
-  const workspaceMainTabs = workspaceTabs.filter((tab) => tab.kind === "main");
+  const visibleWorkspaceTabs = workspaceTabs.filter((tab) => tab.target !== "exit" || canAccessExit);
+  const workspaceMainTabs = visibleWorkspaceTabs.filter((tab) => tab.kind === "main");
   const workspaceIcons: Record<string, LucideIcon> = {
     LayoutDashboard,
     ListTodo,
@@ -208,6 +214,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
   }
 
   function openWorkspaceTab(tab: WorkspaceTab) {
+    if (tab.target === "exit" && !canAccessExit) return;
     setMobile(false);
     setHoveredWorkspaceId(null);
     if (tab.target === "custom") {
@@ -636,29 +643,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
             </section>
           )}
 
-          {view === "exit" && (
-            <>
-              <div className="mb-5">
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-msi-red">{department.name} · WORKSPACE</p>
-                <h1 className="mt-1 text-2xl font-semibold">Exit Process</h1>
-                <p className="mt-1 text-sm text-slate-500">Employee separation and clearance workflow.</p>
-              </div>
-              <section className="surface p-6 sm:p-8">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                  <span className="grid h-11 w-11 shrink-0 place-items-center bg-rose-50 text-msi-red">
-                    <Workflow size={20} />
-                  </span>
-                  <div className="flex-1">
-                    <h2 className="text-sm font-semibold">Exit Process workspace</h2>
-                    <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-500">Exit Process has its own workspace tab. Its workflow content is managed with department tasks and requests.</p>
-                  </div>
-                  <button onClick={() => setView("requests")} className="btn-secondary shrink-0">
-                    Open department requests
-                  </button>
-                </div>
-              </section>
-            </>
-          )}
+          {view === "exit" && canAccessExit && <ExitProcessWorkspace />}
 
           {view === "requests" && (
             <DepartmentRequests

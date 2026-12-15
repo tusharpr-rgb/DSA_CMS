@@ -26,6 +26,8 @@ services:
       NEXT_PUBLIC_DEMO_MODE: "false"
       DATABASE_URL: postgresql://${POSTGRES_USER:-msi}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/${POSTGRES_DB:-msi_cmas}
       SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env.local}
+      EXIT_SERVICE_URL: ${EXIT_SERVICE_URL:-http://exit-service:8000}
+      EXIT_SERVICE_SECRET: ${EXIT_SERVICE_SECRET:?Set EXIT_SERVICE_SECRET in .env.local}
     ports:
       - "127.0.0.1:${APP_HOST_PORT:-3000}:3000"
     volumes:
@@ -33,7 +35,35 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      exit-service:
+        condition: service_healthy
+
+  exit-service:
+    build:
+      context: .
+      dockerfile: exit-service/Dockerfile
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-msi}:${POSTGRES_PASSWORD:-local-only-change-me}@postgres:5432/${POSTGRES_DB:-msi_cmas}
+      EXIT_SERVICE_SECRET: ${EXIT_SERVICE_SECRET:?Set EXIT_SERVICE_SECRET in .env.local}
+      EXIT_STORAGE_PATH: /var/lib/dsa-exit/uploads
+      EXIT_SMTP_HOST: ${EXIT_SMTP_HOST:-}
+      EXIT_SMTP_PORT: ${EXIT_SMTP_PORT:-587}
+      EXIT_SMTP_USER: ${EXIT_SMTP_USER:-}
+      EXIT_SMTP_PASSWORD: ${EXIT_SMTP_PASSWORD:-}
+      EXIT_SMTP_FROM: ${EXIT_SMTP_FROM:-}
+    volumes:
+      - msi-cmas-exit-uploads:/var/lib/dsa-exit/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
 
 volumes:
   msi-cmas-postgres:
   msi-cmas-request-documents:
+  msi-cmas-exit-uploads:

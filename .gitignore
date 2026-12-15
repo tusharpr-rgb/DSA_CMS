@@ -9,3 +9,7 @@ playwright-report/
 test-results/
 dist/
 uploads/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
