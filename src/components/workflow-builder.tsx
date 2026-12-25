@@ -1,717 +1,733 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import {
-  Activity, AlertTriangle, Bell, Building2, Check, CheckCircle2,
-  CirclePlay, Clock3, Download, GitBranch, History, LoaderCircle, Maximize2, MousePointer2, Play, Plus, RotateCcw, Save, Search,
-  Settings2, ShieldCheck, Trash2, Users, Workflow, X, ZoomIn, ZoomOut,
+  AlertTriangle, ArrowLeft, Bell, Building2, Check, CheckCircle2, Clock3, Database, Download,
+  FileCheck, GitBranch, GitMerge, History, Layers, LoaderCircle, Mail, Maximize2, MousePointer2,
+  Play, Plug, Plus, RotateCcw, Save, Search, Send, ShieldCheck, Sparkles, Split, Square,
+  Trash2, TrendingUp, Upload, User, UserPlus, Workflow, X, XCircle,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+import {
+  NODE_GROUPS, NODE_TYPES, NODE_TYPE_MAP, autoLayout, nodeTypeLabel, validateWorkflow,
+  type ValidationIssue, type WorkflowDefinition, type WorkflowEdge, type WorkflowExecution,
+  type WorkflowNode, type WorkflowNodeConfig, type WorkflowNodeType, type WorkflowRecord, type WorkflowVersion,
+} from "@/lib/workflow-types";
+import { WorkflowExecutionViewer, workflowModuleLabel } from "@/components/workflow-context";
 
-type NodeKind = "trigger" | "approval" | "task" | "condition" | "notification" | "complete";
-type NodeStatus = "idle" | "running" | "success" | "error";
-type FlowNode = {
-  id: string;
-  kind: NodeKind;
-  title: string;
-  detail: string;
-  owner: string;
-  integration: string;
-  x: number;
-  y: number;
-  status: NodeStatus;
-  simulateFailure: boolean;
+const TYPE_ICONS: Record<WorkflowNodeType, LucideIcon> = {
+  start: Play, end: Square, user_action: User, department: Building2, approval: ShieldCheck,
+  rejection: XCircle, condition: GitBranch, branch: Split, parallel: Layers, merge: GitMerge,
+  wait_delay: Clock3, notification: Bell, email: Mail, document_upload: Upload,
+  document_verification: FileCheck, api_integration: Plug, ai_action: Sparkles,
+  data_update: Database, assignment: UserPlus, escalation: TrendingUp,
 };
-type FlowEdge = { id: string; source: string; target: string; label: string };
-type RunLog = { time: string; tone: "info" | "success" | "error"; message: string };
-type WorkflowRequest = { id: string; title: string; department: string; status: string; assignee?: string };
-type WorkflowHistoryEvent = { id: string; time: string; action: string; detail: string; requestId: string };
 
-const FLOW_WIDTH = 1480;
-const FLOW_HEIGHT = 680;
-const NODE_WIDTH = 208;
-const NODE_HEIGHT = 132;
-const arrangeFlow = (items: FlowNode[]) => items.map((node, index) => {
-  const columns = 5;
-  const row = Math.floor(index / columns);
-  const slot = index % columns;
-  const column = row % 2 === 0 ? slot : columns - slot - 1;
-  return { ...node, x: 34 + column * 286, y: 34 + row * 158 };
-});
-const nodeKinds: { kind: NodeKind; label: string; icon: LucideIcon }[] = [
-  { kind: "trigger", label: "Trigger", icon: CirclePlay },
-  { kind: "task", label: "Action", icon: Workflow },
-  { kind: "approval", label: "Approval", icon: ShieldCheck },
-  { kind: "condition", label: "Condition", icon: GitBranch },
-  { kind: "notification", label: "Notify", icon: Bell },
-  { kind: "complete", label: "Complete", icon: CheckCircle2 },
+const NODE_W = 200;
+const NODE_H = 92;
+const MODULE_OPTIONS = [
+  { value: "exit", label: "Employee Exit" },
+  { value: "department_request", label: "Department Requests" },
+  { value: "hr_task", label: "HR Tasks" },
+  { value: "general", label: "General" },
 ];
-const flowTemplates = [
-  {
-    name: "Employee Exit Clearance",
-    department: "HR & Administration",
-    nodes: [
-      { id: "request", kind: "trigger" as const, title: "Exit request received", detail: "Employee submits a separation request", owner: "HR", integration: "MSI platform", x: 55, y: 260 },
-      { id: "manager", kind: "approval" as const, title: "Manager review", detail: "Confirm handover and last working day", owner: "Line manager", integration: "Approval", x: 315, y: 260 },
-      { id: "finance", kind: "task" as const, title: "Finance clearance", detail: "Close advances and settle claims", owner: "Finance", integration: "Odoo", x: 585, y: 105 },
-      { id: "it", kind: "task" as const, title: "IT & asset return", detail: "Revoke access and confirm asset return", owner: "Digital Systems", integration: "Microsoft 365", x: 585, y: 420 },
-      { id: "hr", kind: "approval" as const, title: "HR verification", detail: "Review all department clearances", owner: "HR Head", integration: "Approval", x: 865, y: 260 },
-      { id: "close", kind: "notification" as const, title: "Close case & notify", detail: "Issue final confirmation and archive", owner: "HR", integration: "Email", x: 1135, y: 260 },
-    ],
-    edges: [
-      { id: "e1", source: "request", target: "manager", label: "Submitted" },
-      { id: "e2", source: "manager", target: "finance", label: "Approved" },
-      { id: "e3", source: "manager", target: "it", label: "Approved" },
-      { id: "e4", source: "finance", target: "hr", label: "Cleared" },
-      { id: "e5", source: "it", target: "hr", label: "Cleared" },
-      { id: "e6", source: "hr", target: "close", label: "Verified" },
-    ],
-  },
-  {
-    name: "HR Task Review",
-    department: "HR & Administration",
-    nodes: [
-      { id: "request", kind: "trigger" as const, title: "Task submitted", detail: "A new HR work item enters the queue", owner: "HR team", integration: "MSI platform", x: 75, y: 270 },
-      { id: "assign", kind: "task" as const, title: "Assign an owner", detail: "Route to the correct HR specialist", owner: "HR Head", integration: "Assignment", x: 365, y: 270 },
-      { id: "review", kind: "approval" as const, title: "Review outcome", detail: "Check evidence and completion notes", owner: "Department Head", integration: "Approval", x: 665, y: 270 },
-      { id: "notify", kind: "notification" as const, title: "Notify requester", detail: "Send the result and close the item", owner: "HR team", integration: "Email", x: 965, y: 270 },
-    ],
-    edges: [
-      { id: "e1", source: "request", target: "assign", label: "New" },
-      { id: "e2", source: "assign", target: "review", label: "Assigned" },
-      { id: "e3", source: "review", target: "notify", label: "Approved" },
-    ],
-  },
-  {
-    name: "Finance Invoice Approval",
-    department: "Finance",
-    nodes: [
-      { id: "invoice", kind: "trigger" as const, title: "Invoice received", detail: "Invoice is added to the review queue", owner: "Finance", integration: "Email", x: 70, y: 270 },
-      { id: "validate", kind: "task" as const, title: "Validate invoice", detail: "Match vendor, purchase order and amount", owner: "Finance team", integration: "Odoo", x: 360, y: 270 },
-      { id: "limit", kind: "condition" as const, title: "Approval threshold", detail: "Route by amount and cost centre", owner: "Finance", integration: "Rules", x: 650, y: 270 },
-      { id: "approve", kind: "approval" as const, title: "Budget owner approval", detail: "Approve or return with remarks", owner: "Budget owner", integration: "Approval", x: 950, y: 130 },
-      { id: "post", kind: "task" as const, title: "Post payment", detail: "Record the approved invoice", owner: "Accounts", integration: "Odoo", x: 950, y: 415 },
-      { id: "notify", kind: "notification" as const, title: "Notify requester", detail: "Share the approval result", owner: "Finance", integration: "Email", x: 1230, y: 270 },
-    ],
-    edges: [
-      { id: "e1", source: "invoice", target: "validate", label: "Received" },
-      { id: "e2", source: "validate", target: "limit", label: "Valid" },
-      { id: "e3", source: "limit", target: "approve", label: "Within limit" },
-      { id: "e4", source: "limit", target: "post", label: "Auto approved" },
-      { id: "e5", source: "approve", target: "notify", label: "Approved" },
-      { id: "e6", source: "post", target: "notify", label: "Posted" },
-    ],
-  },
-  {
-    name: "MSI Central Request to Delivery",
-    department: "Digital Systems & Automation",
-    nodes: [
-      { id: "intake", kind: "trigger" as const, title: "Department request", detail: "A department submits a process automation request.", owner: "Department requester", integration: "MSI platform", x: 55, y: 270 },
-      { id: "triage", kind: "task" as const, title: "DSA review & triage", detail: "Review scope, priority, ownership and fit across MSI.", owner: "DSA Super Admin", integration: "Central intake", x: 335, y: 270 },
-      { id: "requirements", kind: "approval" as const, title: "Requirements & approval", detail: "Confirm process steps, data access and department approval.", owner: "DSA + department head", integration: "Review gate", x: 615, y: 270 },
-      { id: "build", kind: "task" as const, title: "Build department workflow", detail: "Configure a separate workflow for the requesting department.", owner: "Assigned DSA team", integration: "Department workspace", x: 895, y: 270 },
-      { id: "users", kind: "task" as const, title: "Department user action", detail: "Assigned users complete and review their workflow steps.", owner: "Department users", integration: "User workspace", x: 1175, y: 120 },
-      { id: "release", kind: "complete" as const, title: "Test, release & monitor", detail: "Record the test result, release decision and any errors.", owner: "DSA + department", integration: "Monitoring", x: 1175, y: 415 },
-    ],
-    edges: [
-      { id: "central-1", source: "intake", target: "triage", label: "Submitted" },
-      { id: "central-2", source: "triage", target: "requirements", label: "Accepted for review" },
-      { id: "central-3", source: "requirements", target: "build", label: "Approved" },
-      { id: "central-4", source: "build", target: "users", label: "Assigned" },
-      { id: "central-5", source: "users", target: "release", label: "Ready to test" },
-    ],
-  },
-];
-const freshNode = (kind: NodeKind, index: number): FlowNode => {
-  const definition = nodeKinds.find((item) => item.kind === kind)!;
-  const slots = [{ x: 330, y: 90 }, { x: 330, y: 420 }, { x: 860, y: 90 }, { x: 860, y: 420 }, { x: 1120, y: 90 }, { x: 1120, y: 420 }];
-  return {
-    id: `node-${Date.now()}-${index}`,
-    kind,
-    title: `${definition.label} step`,
-    detail: "Configure this step for the department workflow.",
-    owner: "Unassigned",
-    integration: "None",
-    x: slots[index % slots.length].x,
-    y: slots[index % slots.length].y,
-    status: "idle",
-    simulateFailure: false,
-  };
+const MODULE_BADGE: Record<string, string> = {
+  exit: "bg-rose-50 text-rose-700 border-rose-200",
+  department_request: "bg-blue-50 text-blue-700 border-blue-200",
+  hr_task: "bg-violet-50 text-violet-700 border-violet-200",
+  general: "bg-slate-50 text-slate-600 border-slate-200",
 };
-const newRunLog = (tone: RunLog["tone"], message: string): RunLog => ({
-  time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-  tone,
-  message,
-});
-const escapeXml = (value: string) => value.replace(/[<>&"']/g, (char) => {
-  const entities: Record<string, string> = { "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" };
-  return entities[char] || char;
-});
-const asFlowNodes = (items: typeof flowTemplates[number]["nodes"]): FlowNode[] => items.map((item) => ({ ...item, status: "idle" as const, simulateFailure: false }));
-function createRequestWorkflow(request: WorkflowRequest) {
-  const title = request.title.toLowerCase();
-  const isHrRequest = request.department === "HR & Administration";
-  const isFinanceRequest = request.department === "Finance";
-  const template = isFinanceRequest && title.includes("invoice")
-    ? flowTemplates.find((item) => item.name === "Finance Invoice Approval")
-    : isHrRequest && (title.includes("exit") || title.includes("separation"))
-      ? flowTemplates.find((item) => item.name === "Employee Exit Clearance")
-      : isHrRequest && title.includes("task")
-        ? flowTemplates.find((item) => item.name === "HR Task Review")
-        : undefined;
-  if (template) return { name: request.title, nodes: asFlowNodes(template.nodes), edges: template.edges.map((edge) => ({ ...edge })) };
+const STATUS_BADGE: Record<string, string> = {
+  completed: "text-emerald-700", failed: "text-rose-700", waiting: "text-amber-700", running: "text-blue-700", cancelled: "text-slate-500",
+};
 
-  const node = (id: string, kind: NodeKind, title: string, detail: string, owner: string, integration: string, x: number): FlowNode => ({ id, kind, title, detail, owner, integration, x, y: 270, status: "idle", simulateFailure: false });
-  return {
-    name: request.title,
-    nodes: [
-      node("request", "trigger", "Request received", `${request.title} submitted by ${request.department}.`, request.department, "MSI request", 45),
-      node("analysis", "task", "Analyse the process", "Review the current steps, documents and exceptions.", "DSA analyst", "Requirements", 325),
-      node("approval", "approval", "Department approval", "Confirm scope and process ownership with the requesting team.", "Department head", "Approval", 605),
-      node("automation", "task", "Build the automation", "Configure actions and routing for this request.", "DSA delivery", "Workflow action", 885),
-      node("complete", "complete", "Test & hand over", "Validate the result and record the release decision.", "DSA + department", "Testing", 1165),
-    ],
-    edges: [
-      { id: "request-analysis", source: "request", target: "analysis", label: "Submitted" },
-      { id: "analysis-approval", source: "analysis", target: "approval", label: "Ready for review" },
-      { id: "approval-build", source: "approval", target: "automation", label: "Approved" },
-      { id: "build-test", source: "automation", target: "complete", label: "Ready to test" },
-    ],
-  };
+async function api<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, { cache: "no-store", ...init });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error((data as { error?: string }).error || "Request failed.");
+  return data as T;
 }
 
-export function WorkflowBuilder({ departments, requests, published, setPublished, onToast }: {
-  departments: string[];
-  requests: WorkflowRequest[];
-  published: boolean;
-  setPublished: (value: boolean) => void;
-  onToast: (message: string) => void;
-}) {
-  return <WorkflowLibrary departments={departments} requests={requests} published={published} setPublished={setPublished} onToast={onToast}/>;
-}
-
-type LibraryFlow = { id: string; title: string; department: string; request?: WorkflowRequest; source: "request" | "template" | "custom" };
-type RuntimeState = { errors: number; running: number };
-const workflowStorageKey = (flow: LibraryFlow) => flow.request
-  ? `msi-workflow-${flow.department.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${flow.request.id}`
-  : `msi-workflow-flow-${flow.id}`;
-
-function WorkflowLibrary({ departments, requests, published, setPublished, onToast }: {
-  departments: string[]; requests: WorkflowRequest[]; published: boolean; setPublished: (value: boolean) => void; onToast: (message: string) => void;
-}) {
-  const [activeFlow, setActiveFlow] = useState<LibraryFlow | null>(null);
+export function WorkflowBuilder({ onToast }: { onToast: (message: string) => void }) {
+  const [workflows, setWorkflows] = useState<WorkflowRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [query, setQuery] = useState("");
-  const [filterDepartment, setFilterDepartment] = useState("All departments");
-  const [customFlows, setCustomFlows] = useState<LibraryFlow[]>([]);
-  const [hidden, setHidden] = useState<string[]>([]);
-  const [titleOverrides, setTitleOverrides] = useState<Record<string, string>>({});
-  const [runtime, setRuntime] = useState<Record<string, RuntimeState>>({});
+  const [moduleFilter, setModuleFilter] = useState("all");
+  const [activeId, setActiveId] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
-  const [newDepartment, setNewDepartment] = useState(departments[0] || "HR & Administration");
-  const [newTitle, setNewTitle] = useState("");
-  useEffect(() => {
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ name: "", module: "general", department_code: "" });
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
     try {
-      setCustomFlows(JSON.parse(localStorage.getItem("msi-workflow-library-custom") || "[]"));
-      setHidden(JSON.parse(localStorage.getItem("msi-workflow-library-hidden") || "[]"));
-      setTitleOverrides(JSON.parse(localStorage.getItem("msi-workflow-library-titles") || "{}"));
-    } catch { setCustomFlows([]); setHidden([]); }
+      const data = await api<{ workflows: WorkflowRecord[] }>("/api/workflows");
+      setWorkflows(data.workflows);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Workflows could not be loaded.");
+    } finally { setLoading(false); }
   }, []);
-  const requestFlows: LibraryFlow[] = useMemo(() => requests.map((request) => ({ id: `request-${request.id}`, title: request.title, department: request.department, request, source: "request" })), [requests]);
-  const represented = useMemo(() => new Set(requests.map((request) => `${request.department}|${request.title.toLowerCase()}`)), [requests]);
-  const templateFlows: LibraryFlow[] = useMemo(() => flowTemplates.filter((template) => !represented.has(`${template.department}|${template.name.toLowerCase()}`)).map((template) => ({ id: `template-${template.department}-${template.name}`, title: template.name, department: template.department, source: "template" })), [represented]);
-  const flows = useMemo(() => [...requestFlows, ...templateFlows, ...customFlows].map((flow) => ({ ...flow, title: titleOverrides[flow.id] || flow.title })).filter((flow) => !hidden.includes(flow.id)), [requestFlows, templateFlows, customFlows, titleOverrides, hidden]);
-  const filtered = flows.filter((flow) => (filterDepartment === "All departments" || flow.department === filterDepartment) && `${flow.title} ${flow.department} ${flow.request?.id || ""}`.toLowerCase().includes(query.toLowerCase()));
-  const counts = departments.map((department) => ({ department, count: flows.filter((flow) => flow.department === department).length }));
-  useEffect(() => {
-    const refreshRuntime = () => {
-      const next: Record<string, RuntimeState> = {};
-      flows.forEach((flow) => {
-        try {
-          const saved = localStorage.getItem(workflowStorageKey(flow));
-          const data = saved ? JSON.parse(saved) as { nodes?: FlowNode[] } : undefined;
-          const nodes = data?.nodes || [];
-          next[flow.id] = { errors: nodes.filter((node) => node.status === "error").length, running: nodes.filter((node) => node.status === "running").length };
-        } catch { next[flow.id] = { errors: 0, running: 0 }; }
+
+  useEffect(() => { void load(); }, [load]);
+
+  async function createWorkflow() {
+    if (!form.name.trim()) { setError("Enter a workflow name."); return; }
+    setCreating(true); setError("");
+    try {
+      const result = await api<{ id: string }>("/api/workflows", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
       });
-      setRuntime(next);
-    };
-    refreshRuntime();
-    const timer = window.setInterval(refreshRuntime, 1800);
-    return () => window.clearInterval(timer);
-  }, [flows]);
-  function createFlow() {
-    const title = newTitle.trim();
-    if (!title) return;
-    const flow: LibraryFlow = { id: `custom-${Date.now()}`, title, department: newDepartment, source: "custom" };
-    const next = [flow, ...customFlows]; setCustomFlows(next); localStorage.setItem("msi-workflow-library-custom", JSON.stringify(next));
-    setActiveFlow(flow); setCreateOpen(false); setNewTitle("");
+      setCreateOpen(false); setForm({ name: "", module: "general", department_code: "" });
+      onToast("Workflow created as a draft.");
+      await load();
+      setActiveId(result.id);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The workflow could not be created.");
+    } finally { setCreating(false); }
   }
-  function deleteFlow(flow: LibraryFlow) {
-    const next = [...hidden, flow.id]; setHidden(next); localStorage.setItem("msi-workflow-library-hidden", JSON.stringify(next));
-    if (flow.source === "custom") { const custom = customFlows.filter((item) => item.id !== flow.id); setCustomFlows(custom); localStorage.setItem("msi-workflow-library-custom", JSON.stringify(custom)); }
-    localStorage.removeItem(workflowStorageKey(flow));
-    onToast(`“${flow.title}” removed from the workflow library.`);
+
+  if (activeId) {
+    return <WorkflowEditor workflowId={activeId} onBack={() => { setActiveId(""); void load(); }} onToast={onToast} />;
   }
-  function renameFlow(id: string, title: string) { const next = { ...titleOverrides, [id]: title }; setTitleOverrides(next); localStorage.setItem("msi-workflow-library-titles", JSON.stringify(next)); }
-  if (activeFlow) return <WorkflowEditor key={activeFlow.id} requests={requests} initialWorkflowId={activeFlow.id} initialRequestId={activeFlow.request?.id || ""} initialDepartment={activeFlow.department} initialTitle={activeFlow.title} published={published} setPublished={setPublished} onToast={onToast} onRename={(title) => renameFlow(activeFlow.id, title)} onBack={() => setActiveFlow(null)} onDelete={() => { deleteFlow(activeFlow); setActiveFlow(null); }} />;
-  return <div className="flex min-h-[calc(100vh-126px)] flex-col gap-3 overflow-visible xl:-ml-4 xl:w-[calc(100%+2rem)]">
-    <header className="flex shrink-0 flex-wrap items-end justify-between gap-3"><div><p className="mb-1 text-[10px] font-semibold uppercase tracking-[.16em] text-[#E21521]">DSA · central workflow operations</p><h1 className="text-xl font-semibold tracking-tight text-slate-900">Platform workflow overview</h1><p className="mt-1 text-[11px] text-slate-500">Follow work from department request and DSA review through delivery, testing and users.</p></div><button type="button" onClick={() => setCreateOpen(true)} className="btn-primary h-9"><Plus size={14}/>New workflow</button></header>
-    <div className="grid shrink-0 grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5"><div className="surface p-3"><strong className="block text-xl">{departments.length}</strong><span className="text-[10px] text-slate-500">Departments</span></div><div className="surface p-3"><strong className="block text-xl">{requests.length}</strong><span className="text-[10px] text-slate-500">Automation requests</span></div><div className="surface p-3"><strong className="block text-xl">{requests.filter((item) => ["In Development", "Testing", "Approved"].includes(item.status)).length}</strong><span className="text-[10px] text-slate-500">In delivery / testing</span></div><div className="surface p-3"><strong className="block text-xl">{requests.filter((item) => item.status === "Completed").length}</strong><span className="text-[10px] text-slate-500">Completed</span></div><div className="surface p-3"><strong className="block text-xl text-rose-700">{Object.values(runtime).reduce((sum, value) => sum + value.errors, 0)}</strong><span className="text-[10px] text-slate-500">Workflow step errors</span></div></div>
-    <section className="surface shrink-0 overflow-hidden"><div className="flex items-center justify-between border-b border-slate-200 px-4 py-2.5"><div><h2 className="text-[11px] font-semibold">MSI end-to-end work path</h2><p className="mt-0.5 text-[9px] text-slate-500">Central DSA control with department-owned workflows and user execution.</p></div><span className="inline-flex items-center gap-1.5 text-[9px] text-emerald-700"><span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500"/>Live local status</span></div><div className="grid grid-cols-2 gap-2 p-3 sm:grid-cols-5">{[{title:"Department request",detail:`${requests.length} requests`,icon:Building2},{title:"DSA review",detail:`${requests.filter((x)=>["New","Under Review","Requirements Analysis"].includes(x.status)).length} awaiting / in review`,icon:ShieldCheck},{title:"Department workflow",detail:`${flows.length} workflow records`,icon:Workflow},{title:"Assigned users",detail:`${requests.filter((x)=>x.assignee!=="Unassigned").length} requests have an owner`,icon:Users},{title:"Test & monitor",detail:`${requests.filter((x)=>x.status==="Testing").length} testing · ${Object.values(runtime).reduce((n,x)=>n+x.errors,0)} errors`,icon:Activity}].map((step,index)=>{const Icon=step.icon;return <div key={step.title} className="relative flex min-h-[62px] items-center gap-2 border border-slate-200 bg-slate-50/60 px-2.5"><span className="grid h-8 w-8 shrink-0 place-items-center bg-white text-slate-700"><Icon size={15}/></span><span className="min-w-0"><b className="block truncate text-[9px]">{step.title}</b><small className="mt-1 block truncate text-[8px] text-slate-500">{step.detail}</small></span>{index<4&&<span className="absolute -right-1.5 top-1/2 z-10 hidden h-3 w-3 -translate-y-1/2 items-center justify-center bg-white text-slate-400 xl:flex">›</span>}</div>})}</div></section>
-    <section className="shrink-0"><div className="mb-2 flex items-center justify-between"><h2 className="text-[11px] font-semibold">Department delivery status</h2><button onClick={()=>setFilterDepartment("All departments")} className="text-[9px] text-[#E21521] hover:underline">Show all departments</button></div><div className="grid max-h-[25vh] grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-3 xl:grid-cols-5">{departments.map((department)=>{const deptRequests=requests.filter((item)=>item.department===department);const deptFlows=flows.filter((flow)=>flow.department===department);const activeCount=deptRequests.filter((item)=>["Approved","In Development","Testing"].includes(item.status)).length;const errorCount=deptFlows.reduce((sum,flow)=>sum+(runtime[flow.id]?.errors||0),0);return <button key={department} onClick={()=>setFilterDepartment(department)} className={`surface p-3 text-left transition hover:border-slate-400 ${filterDepartment===department?"ring-1 ring-[#E21521]/40":""}`}><div className="flex items-start justify-between gap-2"><b className="line-clamp-2 text-[9px] leading-4">{department}</b><span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-0.5 text-[8px]">{deptFlows.length} flows</span></div><div className="mt-2 grid grid-cols-3 gap-1 text-[8px]"><span><strong className="block text-[12px]">{deptRequests.length}</strong><small className="text-slate-500">Requests</small></span><span><strong className="block text-[12px]">{activeCount}</strong><small className="text-slate-500">In progress</small></span><span><strong className={`block text-[12px] ${errorCount?"text-rose-700":""}`}>{errorCount}</strong><small className="text-slate-500">Errors</small></span></div></button>})}</div></section>
-    <div className="grid min-h-[420px] gap-3 xl:grid-cols-[220px_minmax(0,1fr)]"><aside className="surface p-3"><h2 className="mb-2 text-[11px] font-semibold">Workflow list</h2><button onClick={() => setFilterDepartment("All departments")} className={`mb-1 flex w-full items-center justify-between px-2 py-2 text-left text-[10px] ${filterDepartment === "All departments" ? "bg-slate-100 text-[#E21521]" : "hover:bg-slate-50"}`}><span>All departments</span><b>{flows.length}</b></button>{counts.map(({ department, count }) => <button key={department} onClick={() => setFilterDepartment(department)} className={`mb-1 flex w-full items-center justify-between px-2 py-2 text-left text-[10px] ${filterDepartment === department ? "bg-slate-100 text-[#E21521]" : "hover:bg-slate-50"}`}><span className="truncate">{department}</span><b>{count}</b></button>)}</aside><section className="surface flex min-h-[420px] flex-col overflow-hidden"><div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 p-3"><div><h2 className="text-[12px] font-semibold">{filterDepartment === "All departments" ? "All workflows" : filterDepartment}</h2><p className="mt-0.5 text-[9px] text-slate-500">Open a flow to view its diagram, settings and complete history.</p></div><label className="relative"><Search size={13} className="absolute left-2.5 top-2.5 text-slate-400"/><input className="field h-8 w-[230px] pl-8 text-[10px]" placeholder="Search workflows" value={query} onChange={(event) => setQuery(event.target.value)}/></label></div><div className="min-h-[320px] flex-1 overflow-y-auto">{filtered.length ? <div className="divide-y divide-slate-100">{filtered.map((flow) => <article key={flow.id} className="flex flex-wrap items-center gap-3 px-4 py-3 hover:bg-slate-50/70"><div className="grid h-9 w-9 shrink-0 place-items-center bg-slate-100 text-[#E21521]"><Workflow size={16}/></div><div className="min-w-[180px] flex-1"><h3 className="text-[11px] font-semibold">{flow.title}</h3><p className="mt-1 text-[9px] text-slate-500">{flow.department}{flow.request ? ` · ${flow.request.id} · ${flow.request.status}` : " · Department-owned"}</p></div><span className={`inline-flex items-center gap-1.5 text-[9px] ${runtime[flow.id]?.errors ? "text-rose-700" : runtime[flow.id]?.running ? "text-blue-700" : "text-slate-500"}`}><span className={`h-1.5 w-1.5 rounded-full ${runtime[flow.id]?.errors ? "bg-rose-600" : runtime[flow.id]?.running ? "animate-pulse bg-blue-600" : "bg-emerald-500"}`}/>{runtime[flow.id]?.errors ? `${runtime[flow.id].errors} step error(s)` : runtime[flow.id]?.running ? "Running now" : flow.request?.status || "Ready to configure"}</span><span className="text-[9px] text-slate-500">{flow.request ? "Request workflow" : "Department workflow"}</span><div className="flex gap-1"><button onClick={() => setActiveFlow(flow)} className="btn-secondary h-8 text-[9px]">Open diagram</button><button title="Remove workflow" onClick={() => deleteFlow(flow)} className="grid h-8 w-8 place-items-center border border-slate-200 text-slate-500 hover:text-rose-600"><Trash2 size={13}/></button></div></article>)}</div> : <div className="grid h-full place-items-center p-8 text-center"><div><Workflow className="mx-auto mb-2 text-slate-300" size={28}/><p className="text-[11px] font-medium">No workflows match this view</p><p className="mt-1 text-[9px] text-slate-500">Choose another department or create a workflow.</p></div></div>}</div></section></div>
-    {createOpen && <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/40 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreateOpen(false); }}><div role="dialog" aria-modal="true" aria-labelledby="new-workflow-title" className="surface w-full max-w-md p-5 shadow-2xl"><div className="mb-4 flex items-center justify-between"><h2 id="new-workflow-title" className="text-sm font-semibold">Create department workflow</h2><button onClick={() => setCreateOpen(false)}><X size={16}/></button></div><label className="field-label">Workflow name<input className="field mt-1" value={newTitle} onChange={(event) => setNewTitle(event.target.value)} placeholder="e.g. Leave approval" autoFocus/></label><label className="field-label mt-3">Department<select className="field mt-1" value={newDepartment} onChange={(event) => setNewDepartment(event.target.value)}>{departments.map((item) => <option key={item}>{item}</option>)}</select></label><div className="mt-5 flex justify-end gap-2"><button className="btn-secondary" onClick={() => setCreateOpen(false)}>Cancel</button><button className="btn-primary" onClick={createFlow}><Plus size={13}/>Create and edit</button></div></div></div>}
+
+  const filtered = workflows.filter((item) => (moduleFilter === "all" || item.module === moduleFilter)
+    && `${item.name} ${item.description} ${item.module} ${item.department_code}`.toLowerCase().includes(query.toLowerCase()));
+  const departments = Array.from(new Set(workflows.map((item) => item.department_code).filter(Boolean)));
+
+  return <div className="space-y-4">
+    <header className="flex flex-wrap items-end justify-between gap-3">
+      <div>
+        <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-[#E21521]">DSA Super Admin · Central workflow engine</p>
+        <h1 className="mt-1 text-xl font-semibold tracking-tight text-slate-900">Workflow Builder</h1>
+        <p className="mt-1 text-[11px] text-slate-500">Build, test and publish node-based workflows. Drafts save to the database. Published versions run through the workflow engine.</p>
+      </div>
+      <button type="button" onClick={() => setCreateOpen(true)} className="btn-primary h-9"><Plus size={14} />New workflow</button>
+    </header>
+
+    {error && <div role="alert" className="flex items-center gap-2 border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"><AlertTriangle size={14} />{error}<button type="button" className="ml-auto" onClick={() => setError("")}><X size={13} /></button></div>}
+
+    <div className="grid gap-2 sm:grid-cols-4">
+      <div className="surface p-3"><span className="text-[9px] uppercase tracking-wide text-slate-400">Workflows</span><b className="mt-1 block text-lg">{workflows.length}</b></div>
+      <div className="surface p-3"><span className="text-[9px] uppercase tracking-wide text-slate-400">Published</span><b className="mt-1 block text-lg text-emerald-700">{workflows.filter((item) => item.status === "published").length}</b></div>
+      <div className="surface p-3"><span className="text-[9px] uppercase tracking-wide text-slate-400">Active</span><b className="mt-1 block text-lg text-blue-700">{workflows.filter((item) => item.is_active).length}</b></div>
+      <div className="surface p-3"><span className="text-[9px] uppercase tracking-wide text-slate-400">Pending approvals</span><b className="mt-1 block text-lg text-amber-700">{workflows.reduce((sum, item) => sum + (item.waiting_count || 0), 0)}</b></div>
+    </div>
+
+    <section className="surface overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 p-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button type="button" onClick={() => setModuleFilter("all")} className={`border px-2 py-1 text-[10px] ${moduleFilter === "all" ? "border-[#E21521] bg-rose-50 text-[#b81720]" : "border-slate-200 text-slate-600"}`}>All</button>
+          {MODULE_OPTIONS.map((item) => <button key={item.value} type="button" onClick={() => setModuleFilter(item.value)} className={`border px-2 py-1 text-[10px] ${moduleFilter === item.value ? "border-[#E21521] bg-rose-50 text-[#b81720]" : "border-slate-200 text-slate-600"}`}>{item.label}</button>)}
+        </div>
+        <label className="relative"><Search size={13} className="absolute left-2.5 top-2.5 text-slate-400" /><input className="field h-8 w-[230px] pl-8 text-[10px]" placeholder="Search workflows" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[760px] text-left text-[11px]">
+          <thead><tr className="border-b bg-slate-50/70 text-[9px] uppercase tracking-wide text-slate-400"><th className="px-4 py-2.5 font-medium">Workflow</th><th className="px-3 py-2.5 font-medium">Module</th><th className="px-3 py-2.5 font-medium">Department</th><th className="px-3 py-2.5 font-medium">Status</th><th className="px-3 py-2.5 font-medium">Version</th><th className="px-3 py-2.5 font-medium">Runs</th><th className="px-3 py-2.5 font-medium">Updated</th><th className="px-3 py-2.5" /></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {filtered.map((item) => <tr key={item.id} className="hover:bg-slate-50/70">
+              <td className="px-4 py-3"><b className="block text-slate-800">{item.name}</b><small className="mt-0.5 line-clamp-1 block max-w-md text-[9px] text-slate-500">{item.description}</small></td>
+              <td className="px-3 py-3"><span className={`border px-1.5 py-0.5 text-[9px] ${MODULE_BADGE[item.module] || MODULE_BADGE.general}`}>{workflowModuleLabel(item.module)}</span></td>
+              <td className="px-3 py-3 text-slate-600">{departments.includes(item.department_code) ? item.department_code || "All" : item.department_code || "All"}</td>
+              <td className="px-3 py-3"><div className="flex flex-wrap items-center gap-1.5"><span className={`px-1.5 py-0.5 text-[9px] ${item.status === "published" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{item.status}</span>{item.is_active && <span className="bg-blue-50 px-1.5 py-0.5 text-[9px] text-blue-700">active</span>}</div></td>
+              <td className="px-3 py-3 text-slate-600">{item.active_version ? `v${item.active_version}` : "—"}</td>
+              <td className="px-3 py-3 text-slate-600">{item.execution_count ?? 0}{(item.failed_count || 0) > 0 && <span className="ml-1 text-rose-600">· {item.failed_count} failed</span>}</td>
+              <td className="px-3 py-3 text-[10px] text-slate-500">{item.updated_at ? new Date(item.updated_at).toLocaleString() : "—"}</td>
+              <td className="px-3 py-3 text-right"><button type="button" onClick={() => setActiveId(item.id)} className="btn-secondary h-7 text-[10px]">Open builder</button></td>
+            </tr>)}
+            {!filtered.length && <tr><td colSpan={8} className="px-4 py-10 text-center text-xs text-slate-400">{loading ? "Loading workflows…" : "No workflows match this filter."}</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    {createOpen && <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/40 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreateOpen(false); }}>
+      <div role="dialog" aria-modal="true" className="surface w-full max-w-md p-5 shadow-2xl">
+        <div className="mb-4 flex items-center justify-between"><h2 className="text-sm font-semibold">Create workflow</h2><button type="button" onClick={() => setCreateOpen(false)}><X size={16} /></button></div>
+        <label className="field-label">Workflow name<input autoFocus className="field mt-1" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Leave approval" /></label>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="field-label">Module<select className="field mt-1" value={form.module} onChange={(event) => setForm({ ...form, module: event.target.value })}>{MODULE_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+          <label className="field-label">Department code<input className="field mt-1" value={form.department_code} onChange={(event) => setForm({ ...form, department_code: event.target.value.toUpperCase() })} placeholder="e.g. HRA, FIN, DSA" /></label>
+        </div>
+        <div className="mt-5 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setCreateOpen(false)}>Cancel</button><button type="button" className="btn-primary" disabled={creating} onClick={() => void createWorkflow()}>{creating ? <LoaderCircle size={13} className="animate-spin" /> : <Plus size={13} />}Create draft</button></div>
+      </div>
+    </div>}
   </div>;
 }
 
-function WorkflowEditor({ requests, initialWorkflowId, initialRequestId, initialDepartment, initialTitle, published, setPublished, onToast, onRename, onBack, onDelete }: {
-  requests: WorkflowRequest[]; initialWorkflowId: string; initialRequestId: string; initialDepartment: string; initialTitle: string; published: boolean; setPublished: (value: boolean) => void; onToast: (message: string) => void; onRename: (title: string) => void; onBack: () => void; onDelete: () => void;
+export function WorkflowBuilderEditor({ onToast }: { onToast: (message: string) => void }) {
+  return <WorkflowBuilder onToast={onToast} />;
+}
+
+function NodeInspector({ node, nodes, onUpdate, onConfig, onPermissions, onConnect, onDelete }: {
+  node: WorkflowNode; nodes: WorkflowNode[];
+  onUpdate: (patch: Partial<WorkflowNode>) => void;
+  onConfig: (patch: Partial<WorkflowNodeConfig>) => void;
+  onPermissions: (patch: { roles?: string; departments?: string }) => void;
+  onConnect: (targetId: string) => void;
+  onDelete: () => void;
 }) {
-  const [department, setDepartment] = useState(initialDepartment);
-  const [selectedRequestId, setSelectedRequestId] = useState(initialRequestId);
-  const [workflowName, setWorkflowName] = useState(initialTitle);
-  const [showHistory, setShowHistory] = useState(false);
-  const [nodes, setNodes] = useState<FlowNode[]>(() => asFlowNodes(flowTemplates[0].nodes));
-  const [edges, setEdges] = useState<FlowEdge[]>(flowTemplates[0].edges);
-  const [selectedId, setSelectedId] = useState<string | null>("manager");
-  const [targetId, setTargetId] = useState("");
-  const [edgeLabel, setEdgeLabel] = useState("Approved");
-  const [connectingFromId, setConnectingFromId] = useState<string | null>(null);
-  const [showInspector, setShowInspector] = useState(true);
-  const [running, setRunning] = useState(false);
+  const [target, setTarget] = useState("");
+  const humanTypes = ["user_action", "department", "approval", "rejection", "document_upload", "document_verification", "assignment"];
+  const isHuman = humanTypes.includes(node.type);
+  const config = node.config;
+  return <div className="space-y-3">
+    <div className="flex items-center justify-between"><h3 className="text-[11px] font-semibold text-slate-800">Node settings</h3><span className="text-[8px] uppercase tracking-wide text-slate-400">{nodeTypeLabel(node.type)}</span></div>
+    <label className="field-label !mb-0">Step name<input className="field mt-1 h-8 text-[10px]" value={node.title} onChange={(event) => onUpdate({ title: event.target.value })} /></label>
+    <label className="field-label !mb-0">Node type<select className="field mt-1 h-8 text-[10px]" value={node.type} onChange={(event) => onUpdate({ type: event.target.value as WorkflowNodeType })}>{NODE_TYPES.map((item) => <option key={item.type} value={item.type}>{item.label}</option>)}</select></label>
+    <label className="field-label !mb-0">Description<textarea className="field mt-1 h-14 resize-none py-1.5 text-[9px]" value={node.description} onChange={(event) => onUpdate({ description: event.target.value })} /></label>
+
+    {isHuman && <div className="space-y-2 border-t border-slate-200 pt-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Responsibility</p>
+      <label className="field-label !mb-0">{node.type === "assignment" ? "Assign to user / team" : "Responsible owner"}<input className="field mt-1 h-8 text-[10px]" value={(node.type === "assignment" ? config.targetUser : config.owner) || ""} onChange={(event) => onConfig(node.type === "assignment" ? { targetUser: event.target.value, owner: event.target.value } : { owner: event.target.value })} placeholder="e.g. HR Admin" /></label>
+      {node.type !== "assignment" && <label className="field-label !mb-0">Department<input className="field mt-1 h-8 text-[10px]" value={config.department || ""} onChange={(event) => onConfig({ department: event.target.value })} placeholder="e.g. Finance" /></label>}
+      <label className="field-label !mb-0">Role<input className="field mt-1 h-8 text-[10px]" value={config.role || ""} onChange={(event) => onConfig({ role: event.target.value })} placeholder="e.g. department_head" /></label>
+      {node.type === "approval" && <label className="field-label !mb-0">Approval stage<input className="field mt-1 h-8 text-[10px]" value={config.approvalStage || ""} onChange={(event) => onConfig({ approvalStage: event.target.value })} placeholder="e.g. Final approval" /></label>}
+      {(node.type === "document_upload" || node.type === "document_verification") && <>
+        <label className="field-label !mb-0">Document type<input className="field mt-1 h-8 text-[10px]" value={config.documentType || ""} onChange={(event) => onConfig({ documentType: event.target.value })} placeholder="e.g. Signed handover form" /></label>
+        <label className="flex items-center gap-2 text-[9px] text-slate-600"><input type="checkbox" checked={config.required !== false} onChange={(event) => onConfig({ required: event.target.checked })} className="accent-[#E21521]" />Document is required</label>
+      </>}
+      <label className="field-label !mb-0">Stage key (progress mapping)<input className="field mt-1 h-8 text-[10px]" value={config.stageKey || ""} onChange={(event) => onConfig({ stageKey: event.target.value })} placeholder="e.g. hrver, mgr, it, store, fin, hr, ap" /></label>
+    </div>}
+
+    {node.type === "condition" && <div className="space-y-2 border-t border-slate-200 pt-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Condition</p>
+      <label className="field-label !mb-0">Field<input className="field mt-1 h-8 text-[10px]" value={config.field || ""} onChange={(event) => onConfig({ field: event.target.value })} placeholder="e.g. amount or priority" /></label>
+      <label className="field-label !mb-0">Operator<select className="field mt-1 h-8 text-[10px]" value={config.operator || "equals"} onChange={(event) => onConfig({ operator: event.target.value as WorkflowNodeConfig["operator"] })}><option value="equals">equals</option><option value="not_equals">not equals</option><option value="contains">contains</option><option value="greater_than">greater than</option><option value="less_than">less than</option><option value="exists">exists</option></select></label>
+      <label className="field-label !mb-0">Value<input className="field mt-1 h-8 text-[10px]" value={config.value || ""} onChange={(event) => onConfig({ value: event.target.value })} placeholder="e.g. high" /></label>
+      <p className="text-[9px] text-slate-400">Connect “Yes” / “No” branches. Matching edge labels route the flow.</p>
+    </div>}
+
+    {node.type === "branch" && <div className="space-y-2 border-t border-slate-200 pt-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Branch routing</p>
+      <label className="field-label !mb-0">Field<input className="field mt-1 h-8 text-[10px]" value={config.field || ""} onChange={(event) => onConfig({ field: event.target.value })} placeholder="e.g. department" /></label>
+      <label className="field-label !mb-0">Default value<input className="field mt-1 h-8 text-[10px]" value={config.value || ""} onChange={(event) => onConfig({ value: event.target.value })} placeholder="Matched edge label" /></label>
+      <p className="text-[9px] text-slate-400">Label outgoing connections with the expected values, plus an “else” connection.</p>
+    </div>}
+
+    {node.type === "wait_delay" && <div className="grid grid-cols-2 gap-2 border-t border-slate-200 pt-2">
+      <label className="field-label !mb-0">Wait amount<input type="number" min={1} className="field mt-1 h-8 text-[10px]" value={config.waitAmount ?? 1} onChange={(event) => onConfig({ waitAmount: Number(event.target.value) })} /></label>
+      <label className="field-label !mb-0">Unit<select className="field mt-1 h-8 text-[10px]" value={config.waitUnit || "hours"} onChange={(event) => onConfig({ waitUnit: event.target.value as WorkflowNodeConfig["waitUnit"] })}><option value="minutes">minutes</option><option value="hours">hours</option><option value="days">days</option></select></label>
+    </div>}
+
+    {(node.type === "notification" || node.type === "email") && <div className="space-y-2 border-t border-slate-200 pt-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Message</p>
+      <label className="field-label !mb-0">Recipients<input className="field mt-1 h-8 text-[10px]" value={config.recipients || ""} onChange={(event) => onConfig({ recipients: event.target.value })} placeholder="e.g. requester, HR Admin" /></label>
+      <label className="field-label !mb-0">Subject / title<input className="field mt-1 h-8 text-[10px]" value={config.subject || ""} onChange={(event) => onConfig({ subject: event.target.value })} /></label>
+      <label className="field-label !mb-0">Template key<input className="field mt-1 h-8 text-[10px]" value={config.template || ""} onChange={(event) => onConfig({ template: event.target.value })} placeholder="e.g. case_completed" /></label>
+    </div>}
+
+    {node.type === "api_integration" && <div className="space-y-2 border-t border-slate-200 pt-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Integration</p>
+      <label className="field-label !mb-0">Integration key<input className="field mt-1 h-8 text-[10px]" value={config.integrationKey || ""} onChange={(event) => onConfig({ integrationKey: event.target.value })} placeholder="e.g. odoo / sharepoint" /></label>
+      <label className="field-label !mb-0">Endpoint URL<input className="field mt-1 h-8 text-[10px]" value={config.endpoint || ""} onChange={(event) => onConfig({ endpoint: event.target.value })} placeholder="https://…" /></label>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="field-label !mb-0">Method<select className="field mt-1 h-8 text-[10px]" value={config.method || "POST"} onChange={(event) => onConfig({ method: event.target.value as WorkflowNodeConfig["method"] })}><option>GET</option><option>POST</option><option>PUT</option><option>PATCH</option></select></label>
+        <label className="field-label !mb-0">Retries<input type="number" min={0} className="field mt-1 h-8 text-[10px]" value={config.retries ?? 0} onChange={(event) => onConfig({ retries: Number(event.target.value) })} /></label>
+      </div>
+      <label className="field-label !mb-0">Timeout (hours)<input type="number" min={1} className="field mt-1 h-8 text-[10px]" value={config.timeoutHours ?? 1} onChange={(event) => onConfig({ timeoutHours: Number(event.target.value) })} /></label>
+      <label className="flex items-center gap-2 text-[9px] text-slate-600"><input type="checkbox" checked={Boolean(config.simulateFailure)} onChange={(event) => onConfig({ simulateFailure: event.target.checked })} className="accent-[#E21521]" />Simulate failure (tests retry and error handling)</label>
+    </div>}
+
+    {node.type === "ai_action" && <div className="space-y-2 border-t border-slate-200 pt-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">AI step</p>
+      <label className="field-label !mb-0">Prompt<textarea className="field mt-1 h-20 py-1.5 text-[9px]" value={config.prompt || ""} onChange={(event) => onConfig({ prompt: event.target.value })} placeholder="What should the AI do with the record?" /></label>
+      <label className="field-label !mb-0">Model<input className="field mt-1 h-8 text-[10px]" value={config.model || ""} onChange={(event) => onConfig({ model: event.target.value })} placeholder="gemini-2.5-flash" /></label>
+    </div>}
+
+    {node.type === "data_update" && <div className="space-y-2 border-t border-slate-200 pt-2">
+      <label className="field-label !mb-0">Fields to update<input className="field mt-1 h-8 text-[10px]" value={config.fields || ""} onChange={(event) => onConfig({ fields: event.target.value })} placeholder="e.g. status=completed" /></label>
+    </div>}
+
+    {node.type === "escalation" && <div className="space-y-2 border-t border-slate-200 pt-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Escalation</p>
+      <label className="field-label !mb-0">Escalate after (hours)<input type="number" min={1} className="field mt-1 h-8 text-[10px]" value={config.escalateAfterHours ?? 24} onChange={(event) => onConfig({ escalateAfterHours: Number(event.target.value) })} /></label>
+      <label className="field-label !mb-0">Escalate to<input className="field mt-1 h-8 text-[10px]" value={config.escalateTo || ""} onChange={(event) => onConfig({ escalateTo: event.target.value })} placeholder="e.g. Department Head" /></label>
+      <label className="field-label !mb-0">Responsible owner<input className="field mt-1 h-8 text-[10px]" value={config.owner || ""} onChange={(event) => onConfig({ owner: event.target.value })} /></label>
+    </div>}
+
+    {isHuman && <div className="space-y-2 border-t border-slate-200 pt-2">
+      <p className="text-[9px] font-semibold uppercase tracking-wide text-slate-400">Workflow permissions</p>
+      <label className="field-label !mb-0">Allowed roles<input className="field mt-1 h-8 text-[10px]" value={config.permissions?.roles || ""} onChange={(event) => onPermissions({ roles: event.target.value })} placeholder="e.g. hr_admin, department_head" /></label>
+      <label className="field-label !mb-0">Allowed departments<input className="field mt-1 h-8 text-[10px]" value={config.permissions?.departments || ""} onChange={(event) => onPermissions({ departments: event.target.value })} placeholder="e.g. HRA, FIN" /></label>
+    </div>}
+
+    <div className="space-y-2 border-t border-slate-200 pt-2">
+      <p className="text-[9px] font-semibold text-slate-700">Connect this step to</p>
+      <div className="flex gap-1.5">
+        <select className="field h-8 text-[9px]" value={target} onChange={(event) => setTarget(event.target.value)}><option value="">Choose next node</option>{nodes.filter((item) => item.id !== node.id).map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select>
+        <button type="button" disabled={!target} onClick={() => { onConnect(target); setTarget(""); }} className="btn-secondary h-8 shrink-0 text-[9px]"><GitBranch size={12} />Connect</button>
+      </div>
+      <p className="text-[9px] text-slate-400">Or use the round handle on the node and click the target node.</p>
+    </div>
+    <button type="button" disabled={node.type === "start"} onClick={onDelete} className="btn-secondary h-8 w-full text-[10px] text-rose-700 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 size={12} />{node.type === "start" ? "Start node is required" : "Remove node"}</button>
+  </div>;
+}
+
+function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; onBack: () => void; onToast: (message: string) => void }) {
+  const [workflow, setWorkflow] = useState<WorkflowRecord | null>(null);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [module, setModule] = useState("general");
+  const [departmentCode, setDepartmentCode] = useState("");
+  const [nodes, setNodes] = useState<WorkflowNode[]>([]);
+  const [edges, setEdges] = useState<WorkflowEdge[]>([]);
+  const [selectedNodeId, setSelectedNodeId] = useState("");
+  const [selectedEdgeId, setSelectedEdgeId] = useState("");
+  const [connectingFrom, setConnectingFrom] = useState("");
+  const [issues, setIssues] = useState<ValidationIssue[]>([]);
+  const [executions, setExecutions] = useState<WorkflowExecution[]>([]);
+  const [versions, setVersions] = useState<WorkflowVersion[]>([]);
+  const [activeExecutionId, setActiveExecutionId] = useState("");
+  const [panel, setPanel] = useState<"validation" | "executions" | "versions">("validation");
+  const [testContext, setTestContext] = useState("{}");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishNote, setPublishNote] = useState("");
   const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [canvasSize, setCanvasSize] = useState({ width: 900, height: 480 });
-  const [issues, setIssues] = useState<string[]>([]);
-  const [logs, setLogs] = useState<RunLog[]>([{ time: "READY", tone: "info", message: "Canvas ready. Drag a node to arrange the flow." }]);
-  const [history, setHistory] = useState<WorkflowHistoryEvent[]>([]);
-  const [loadedStorageKey, setLoadedStorageKey] = useState("");
-  const [activeTemplate, setActiveTemplate] = useState(flowTemplates[0].name);
+  const [pan, setPan] = useState({ x: 40, y: 20 });
   const canvasRef = useRef<HTMLDivElement>(null);
-  const editorRef = useRef<HTMLElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ id: string; startX: number; startY: number; nodeX: number; nodeY: number } | null>(null);
   const panRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
-  const nodeDragRef = useRef<{ id: string; x: number; y: number; nodeX: number; nodeY: number } | null>(null);
-  const selectedNode = nodes.find((node) => node.id === selectedId) ?? null;
-  const selectedRequest = requests.find((request) => request.id === selectedRequestId);
-  useEffect(() => { setDepartment(initialDepartment); setSelectedRequestId(initialRequestId); setWorkflowName(initialTitle); }, [initialDepartment, initialRequestId, initialTitle]);
-  const storageKey = selectedRequestId ? `msi-workflow-${department.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${selectedRequestId}` : `msi-workflow-flow-${initialWorkflowId}`;
-  const scaleToFit = Math.min((canvasSize.width - 24) / FLOW_WIDTH, (canvasSize.height - 24) / FLOW_HEIGHT);
-  const scale = Math.max(0.25, scaleToFit * zoom);
-  const translateX = pan.x + (canvasSize.width - FLOW_WIDTH * scale) / 2;
-  const translateY = pan.y + (canvasSize.height - FLOW_HEIGHT * scale) / 2;
-  useEffect(() => {
-    const element = canvasRef.current;
-    if (!element) return;
-    const observer = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect) setCanvasSize({ width: rect.width, height: rect.height });
-    });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
 
-  useEffect(() => {
+  const loadWorkflow = useCallback(async () => {
+    setError("");
     try {
-      const saved = window.localStorage.getItem(storageKey);
-      if (saved) {
-        const value = JSON.parse(saved) as { name?: string; nodes?: FlowNode[]; edges?: FlowEdge[]; published?: boolean; history?: WorkflowHistoryEvent[] };
-        if (value.nodes?.length && Array.isArray(value.edges)) {
-          setWorkflowName(value.name || flowTemplates[0].name);
-          setActiveTemplate(value.name || "Custom workflow");
-          const verticalRange = Math.max(...value.nodes.map((node) => node.y)) - Math.min(...value.nodes.map((node) => node.y));
-          setNodes(value.nodes.length > 6 && verticalRange < NODE_HEIGHT * 1.5 ? arrangeFlow(value.nodes) : value.nodes);
-          setEdges(value.edges);
-          setPublished(Boolean(value.published));
-          setHistory(Array.isArray(value.history) ? value.history : []);
-        } else if (selectedRequest) {
-          const draft = createRequestWorkflow(selectedRequest);
-          setWorkflowName(draft.name); setActiveTemplate("Request-based draft"); setNodes(draft.nodes); setEdges(draft.edges); setSelectedId(draft.nodes[1]?.id ?? draft.nodes[0]?.id); setPublished(false);
-          setHistory([{ id: `history-${Date.now()}`, time: new Date().toLocaleString(), action: "Workflow draft created", detail: "Prepared from this automation request.", requestId: selectedRequest.id }]);
-        } else { setHistory([]); loadInitialWorkflow(); }
-      } else if (selectedRequest) {
-        const draft = createRequestWorkflow(selectedRequest);
-        setWorkflowName(draft.name); setActiveTemplate("Request-based draft"); setNodes(draft.nodes); setEdges(draft.edges); setSelectedId(draft.nodes[1]?.id ?? draft.nodes[0]?.id); setPublished(false);
-        setHistory([{ id: `history-${Date.now()}`, time: new Date().toLocaleString(), action: "Workflow draft created", detail: "Prepared from this automation request.", requestId: selectedRequest.id }]);
-        setLogs([newRunLog("info", `A separate draft was opened for ${selectedRequest.id}.`)]);
-      } else { setHistory([]); loadInitialWorkflow(); }
-    } catch {
-      if (selectedRequest) {
-        const draft = createRequestWorkflow(selectedRequest);
-        setWorkflowName(draft.name); setActiveTemplate("Request-based draft"); setNodes(draft.nodes); setEdges(draft.edges); setSelectedId(draft.nodes[1]?.id ?? draft.nodes[0]?.id); setPublished(false);
-        setHistory([{ id: `history-${Date.now()}`, time: new Date().toLocaleString(), action: "Workflow draft created", detail: "Prepared from this automation request.", requestId: selectedRequest.id }]);
-      } else { setHistory([]); loadInitialWorkflow(); }
+      const data = await api<{ workflow: WorkflowRecord; versions: WorkflowVersion[]; executions: WorkflowExecution[] }>(`/api/workflows/${workflowId}`);
+      setWorkflow(data.workflow);
+      setName(data.workflow.name);
+      setDescription(data.workflow.description || "");
+      setModule(data.workflow.module);
+      setDepartmentCode(data.workflow.department_code || "");
+      setNodes(data.workflow.definition.nodes);
+      setEdges(data.workflow.definition.edges);
+      setVersions(data.versions || []);
+      setExecutions(data.executions || []);
+      setActiveExecutionId(data.executions?.[0]?.id || "");
+      setIssues(validateWorkflow(data.workflow.definition));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "The workflow could not be loaded.");
     }
-    setLoadedStorageKey(storageKey);
-    setIssues([]);
-    setPan({ x: 0, y: 0 });
-  }, [department, selectedRequestId, initialTitle]);
+  }, [workflowId]);
 
-  useEffect(() => {
-    if (loadedStorageKey !== storageKey) return;
-    window.localStorage.setItem(storageKey, JSON.stringify({ name: workflowName, nodes, edges, published, history }));
-  }, [loadedStorageKey, storageKey, workflowName, nodes, edges, published, history]);
+  useEffect(() => { void loadWorkflow(); }, [loadWorkflow]);
 
-  function recordHistory(action: string, detail: string) {
-    const event: WorkflowHistoryEvent = { id: `history-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, time: new Date().toLocaleString(), action, detail, requestId: selectedRequestId || initialWorkflowId };
-    setHistory((current) => [event, ...current].slice(0, 80));
+  const selectedNode = nodes.find((node) => node.id === selectedNodeId) || null;
+  const selectedEdge = edges.find((edge) => edge.id === selectedEdgeId) || null;
+  const activeExecution = executions.find((item) => item.id === activeExecutionId) || null;
+  const nodeStates = activeExecution?.node_states || {};
+
+  const world = useMemo(() => {
+    const maxX = Math.max(1200, ...nodes.map((node) => node.x + NODE_W + 120));
+    const maxY = Math.max(700, ...nodes.map((node) => node.y + NODE_H + 120));
+    return { width: maxX, height: maxY };
+  }, [nodes]);
+
+  const definition = useMemo<WorkflowDefinition>(() => ({ nodes, edges }), [nodes, edges]);
+
+  function clearSelection() { setSelectedNodeId(""); setSelectedEdgeId(""); }
+
+  function updateNode(id: string, patch: Partial<WorkflowNode>) {
+    setNodes((current) => current.map((node) => node.id === id ? { ...node, ...patch } : node));
+  }
+  function updateConfig(id: string, patch: Partial<WorkflowNodeConfig>) {
+    setNodes((current) => current.map((node) => node.id === id ? { ...node, config: { ...node.config, ...patch } } : node));
+  }
+  function updatePermissions(id: string, patch: { roles?: string; departments?: string }) {
+    setNodes((current) => current.map((node) => node.id === id ? { ...node, config: { ...node.config, permissions: { ...(node.config.permissions || {}), ...patch } } } : node));
   }
 
-  function loadTemplate(template: typeof flowTemplates[number]) {
-    setWorkflowName(template.name);
-    setActiveTemplate(template.name);
-    setNodes(asFlowNodes(template.nodes));
-    setEdges(template.edges.map((edge) => ({ ...edge })));
-    setSelectedId(template.nodes[1]?.id ?? template.nodes[0]?.id ?? null);
-    setPublished(false);
-    setLogs([newRunLog("info", `${template.name} template loaded.`)]);
-    recordHistory("Template loaded", template.name);
+  function addNode(type: WorkflowNodeType) {
+    const definitionType = NODE_TYPE_MAP[type];
+    const id = `${type}-${Date.now().toString(36)}`;
+    const node: WorkflowNode = {
+      id, type,
+      title: definitionType.label,
+      description: definitionType.description,
+      x: Math.round(-pan.x / zoom + 120 + (nodes.length % 5) * 36),
+      y: Math.round(-pan.y / zoom + 120 + (nodes.length % 5) * 28),
+      config: { ...definitionType.defaultConfig, permissions: definitionType.defaultConfig.permissions ? { ...definitionType.defaultConfig.permissions } : undefined },
+    };
+    setNodes((current) => [...current, node]);
+    clearSelection();
+    setSelectedNodeId(id);
+    onToast(`${definitionType.label} node added. Connect it to the flow.`);
   }
 
-  function loadInitialWorkflow() {
-    const template = flowTemplates.find((item) => item.name === initialTitle);
-    if (template) { loadTemplate(template); return; }
-    const draft = createRequestWorkflow({ id: initialWorkflowId, title: initialTitle, department, status: "Draft" });
-    setWorkflowName(draft.name); setActiveTemplate("Custom workflow"); setNodes(draft.nodes); setEdges(draft.edges);
-    setSelectedId(draft.nodes[1]?.id ?? draft.nodes[0]?.id ?? null); setPublished(false);
-    setHistory([{ id: `history-${Date.now()}`, time: new Date().toLocaleString(), action: "Workflow draft created", detail: "Department workflow initialized from the request-driven workflow template.", requestId: initialWorkflowId }]);
-  }
-
-  function updateNode(id: string, patch: Partial<FlowNode>) {
-    if (patch.kind === "trigger" && nodes.some((node) => node.id !== id && node.kind === "trigger")) { onToast("A workflow can have only one trigger."); return; }
-    setNodes((current) => current.map((node) => node.id === id ? { ...node, ...patch, status: "idle" } : node));
-    setIssues([]);
-    setPublished(false);
-  }
-
-  function addNode(kind: NodeKind) {
-    if (kind === "trigger" && nodes.some((node) => node.kind === "trigger")) { onToast("A workflow can have only one trigger."); return; }
-    const node = freshNode(kind, nodes.length);
-    setNodes((current) => {
-      const updated = [...current, node];
-      return updated.length > 6 ? arrangeFlow(updated) : updated;
-    });
-    setSelectedId(node.id);
-    setIssues([]);
-    setPublished(false);
-    setLogs((current) => [newRunLog("info", `${nodeKinds.find((item) => item.kind === kind)?.label} step added.`), ...current].slice(0, 8));
-    recordHistory("Step added", `${nodeKinds.find((item) => item.kind === kind)?.label} step added to the request workflow.`);
-  }
-
-  function removeSelectedNode() {
-    if (!selectedNode) return;
-    if (selectedNode.kind === "trigger") { onToast("The workflow trigger is required and cannot be removed."); return; }
-    const id = selectedNode.id;
-    setNodes((current) => current.filter((node) => node.id !== id));
+  function removeNode(id: string) {
+    const node = nodes.find((item) => item.id === id);
+    if (!node) return;
+    if (node.type === "start") { onToast("The Start node cannot be removed. Every workflow needs one start."); return; }
+    setNodes((current) => current.filter((item) => item.id !== id));
     setEdges((current) => current.filter((edge) => edge.source !== id && edge.target !== id));
-    setSelectedId(null);
-    setIssues([]);
-    setPublished(false);
-    recordHistory("Step removed", `${selectedNode.title} removed from the workflow.`);
+    clearSelection();
   }
 
-  function connectNodes(sourceId: string, destinationId: string, label = edgeLabel) {
-    if (sourceId === destinationId) return;
-    if (edges.some((edge) => edge.source === sourceId && edge.target === destinationId)) {
-      setLogs((current) => [newRunLog("error", "These two steps are already connected."), ...current].slice(0, 8));
-      return;
-    }
-    const source = nodes.find((node) => node.id === sourceId);
-    const destination = nodes.find((node) => node.id === destinationId);
-    setEdges((current) => [...current, { id: `edge-${Date.now()}`, source: sourceId, target: destinationId, label: label.trim() || "Next" }]);
-    setSelectedId(destinationId);
-    setConnectingFromId(null);
-    setTargetId("");
-    setIssues([]);
-    setPublished(false);
-    setLogs((current) => [newRunLog("success", `Connection added: ${source?.title} → ${destination?.title}.`), ...current].slice(0, 8));
-    recordHistory("Connection added", `${source?.title} → ${destination?.title} (${label.trim() || "Next"}).`);
+  function connect(sourceId: string, targetId: string) {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+    if (edges.some((edge) => edge.source === sourceId && edge.target === targetId)) { onToast("These nodes are already connected."); return; }
+    const edge: WorkflowEdge = { id: `edge-${Date.now().toString(36)}`, source: sourceId, target: targetId, label: "Next" };
+    setEdges((current) => [...current, edge]);
+    setConnectingFrom("");
+    clearSelection();
+    setSelectedEdgeId(edge.id);
+    onToast("Nodes connected. Edit the connection label or condition in the panel.");
   }
 
-  function connectSelectedNode() {
-    if (selectedNode && targetId) connectNodes(selectedNode.id, targetId);
-  }
-
-  function selectFlowNode(id: string) {
-    if (connectingFromId && connectingFromId !== id) connectNodes(connectingFromId, id);
-    else setSelectedId(id);
-  }
-
-  function validateFlow() {
-    const nextIssues: string[] = [];
-    const triggers = nodes.filter((node) => node.kind === "trigger");
-    if (triggers.length !== 1) nextIssues.push(`Workflow needs exactly one trigger; found ${triggers.length}.`);
-    const trigger = triggers[0];
-    if (trigger) {
-      const reachable = new Set<string>([trigger.id]);
-      let changed = true;
-      while (changed) {
-        changed = false;
-        edges.forEach((edge) => {
-          if (reachable.has(edge.source) && !reachable.has(edge.target)) {
-            reachable.add(edge.target);
-            changed = true;
-          }
-        });
-      }
-      nodes.filter((node) => !reachable.has(node.id)).forEach((node) => nextIssues.push(`${node.title} is not connected to the trigger.`));
-    }
-    edges.forEach((edge) => {
-      if (!nodes.some((node) => node.id === edge.source) || !nodes.some((node) => node.id === edge.target)) {
-        nextIssues.push(`Connection ${edge.id} points to a missing step.`);
-      }
-    });
-    setIssues(nextIssues);
-    if (nextIssues.length) {
-      setNodes((current) => current.map((node) => nextIssues.some((issue) => issue.startsWith(node.title)) ? { ...node, status: "error" } : node));
-      setLogs((current) => [newRunLog("error", nextIssues[0]), ...current].slice(0, 8));
-      recordHistory("Validation failed", nextIssues[0]);
-    } else {
-      setNodes((current) => current.map((node) => ({ ...node, status: "idle" })));
-      setLogs((current) => [newRunLog("success", "Workflow structure is valid. All steps are reachable."), ...current].slice(0, 8));
-      recordHistory("Workflow validated", "All steps are connected to the request trigger.");
-    }
-    return nextIssues;
-  }
-
-  async function runTest() {
-    if (running) return;
-    const errors = validateFlow();
-    if (errors.length) {
-      onToast("Test run stopped. See the issue list in the run panel.");
-      return;
-    }
-    const trigger = nodes.find((node) => node.kind === "trigger");
-    if (!trigger) return;
-    const order: FlowNode[] = [];
-    const queue = [trigger.id];
-    const visited = new Set<string>();
-    while (queue.length) {
-      const id = queue.shift()!;
-      if (visited.has(id)) continue;
-      visited.add(id);
-      const node = nodes.find((item) => item.id === id);
-      if (node) order.push(node);
-      edges.filter((edge) => edge.source === id).forEach((edge) => queue.push(edge.target));
-    }
-    setRunning(true);
-    recordHistory("Test run started", `${order.length} connected steps are being checked in the UI prototype.`);
-    setNodes((current) => current.map((node) => ({ ...node, status: "idle" })));
-    setIssues([]);
-    setLogs((current) => [newRunLog("info", `Test run started · ${order.length} connected steps.`), ...current].slice(0, 8));
-    try {
-      for (const node of order) {
-        setNodes((current) => current.map((item) => item.id === node.id ? { ...item, status: "running" } : item));
-        setLogs((current) => [newRunLog("info", `Executing ${node.title}…`), ...current].slice(0, 8));
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 420));
-        if (node.simulateFailure) {
-          const message = `${node.title}: simulated execution failure. Check its owner and integration settings.`;
-          setNodes((current) => current.map((item) => item.id === node.id ? { ...item, status: "error" } : item));
-          setIssues([message]);
-          setLogs((current) => [newRunLog("error", message), ...current].slice(0, 8));
-          recordHistory("Test run failed", message);
-          onToast(`Test run stopped at “${node.title}”.`);
-          return;
-        }
-        setNodes((current) => current.map((item) => item.id === node.id ? { ...item, status: "success" } : item));
-      }
-      setLogs((current) => [newRunLog("success", `Test run completed across ${order.length} steps.`), ...current].slice(0, 8));
-      recordHistory("Test run completed", `${order.length} connected steps completed in the UI prototype.`);
-      onToast("Workflow test run completed.");
-    } finally {
-      setRunning(false);
-    }
-  }
-
-  function handlePointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+  function handleCanvasPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     const target = event.target as HTMLElement;
-    const dragHeader = target.closest<HTMLElement>("[data-drag-node]");
-    if (dragHeader) {
-      const id = dragHeader.dataset.dragNode;
+    if (target.closest("button,input,select,textarea")) return;
+    const nodeElement = target.closest<HTMLElement>("[data-node-id]");
+    if (nodeElement) {
+      const id = nodeElement.dataset.nodeId!;
       const node = nodes.find((item) => item.id === id);
-      if (!node || target.closest("button,input,select")) return;
+      if (!node) return;
       event.preventDefault();
       canvasRef.current?.setPointerCapture(event.pointerId);
-      setSelectedId(node.id);
-      nodeDragRef.current = { id: node.id, x: event.clientX, y: event.clientY, nodeX: node.x, nodeY: node.y };
+      dragRef.current = { id, startX: event.clientX, startY: event.clientY, nodeX: node.x, nodeY: node.y };
+      if (connectingFrom && connectingFrom !== id) connect(connectingFrom, id);
+      else { setSelectedNodeId(id); setSelectedEdgeId(""); }
       return;
     }
-    if (target.closest("[data-flow-node]")) return;
-    if (target.closest("[data-edge-id]")) return;
+    event.preventDefault();
     canvasRef.current?.setPointerCapture(event.pointerId);
     panRef.current = { x: event.clientX, y: event.clientY, panX: pan.x, panY: pan.y };
   }
-
-  function handlePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
-    if (nodeDragRef.current) {
-      const drag = nodeDragRef.current;
-      const dx = (event.clientX - drag.x) / scale;
-      const dy = (event.clientY - drag.y) / scale;
-      setNodes((current) => current.map((node) => node.id === drag.id ? {
-        ...node,
-        x: Math.max(0, Math.min(FLOW_WIDTH - NODE_WIDTH, drag.nodeX + dx)),
-        y: Math.max(0, Math.min(FLOW_HEIGHT - NODE_HEIGHT, drag.nodeY + dy)),
-      } : node));
+  function handleCanvasPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    if (dragRef.current) {
+      const drag = dragRef.current;
+      const dx = (event.clientX - drag.startX) / zoom;
+      const dy = (event.clientY - drag.startY) / zoom;
+      setNodes((current) => current.map((node) => node.id === drag.id ? { ...node, x: Math.max(0, Math.round(drag.nodeX + dx)), y: Math.max(0, Math.round(drag.nodeY + dy)) } : node));
     } else if (panRef.current) {
       const current = panRef.current;
       setPan({ x: current.panX + event.clientX - current.x, y: current.panY + event.clientY - current.y });
     }
   }
-
-  function stopPointer(event: ReactPointerEvent<HTMLDivElement>) {
+  function stopCanvasPointer(event: ReactPointerEvent<HTMLDivElement>) {
     if (canvasRef.current?.hasPointerCapture(event.pointerId)) canvasRef.current.releasePointerCapture(event.pointerId);
-    nodeDragRef.current = null;
-    panRef.current = null;
+    dragRef.current = null; panRef.current = null;
   }
 
-  function zoomBy(amount: number) { setZoom((value) => Math.max(0.55, Math.min(1.8, value + amount))); }
-  function fitCanvas() { setZoom(1); setPan({ x: 0, y: 0 }); }
-  function autoArrange() {
-    setNodes((current) => arrangeFlow(current));
-    setPan({ x: 0, y: 0 });
-    setZoom(1);
-    setLogs((current) => [newRunLog("info", "Workflow steps arranged on the canvas."), ...current].slice(0, 8));
-    recordHistory("Canvas arranged", "Workflow steps were arranged on the canvas.");
+  async function saveDraft() {
+    setBusy("save"); setError("");
+    try {
+      const data = await api<{ workflow: WorkflowRecord }>(`/api/workflows/${workflowId}`, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, description, module, department_code: departmentCode, definition }),
+      });
+      setWorkflow(data.workflow);
+      setIssues(validateWorkflow(data.workflow.definition));
+      onToast("Workflow draft saved to the database.");
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Draft could not be saved."); }
+    finally { setBusy(""); }
   }
 
-  function toggleFullscreen() {
-    if (!editorRef.current) return;
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void editorRef.current.requestFullscreen();
+  async function runTest() {
+    const found = validateWorkflow(definition);
+    setIssues(found);
+    setPanel("validation");
+    const blocking = found.filter((issue) => issue.level === "error");
+    if (blocking.length) { onToast("Fix validation errors before testing."); return; }
+    let parsed: Record<string, unknown> = {};
+    try { parsed = JSON.parse(testContext || "{}"); } catch { setError("Test context must be valid JSON."); return; }
+    setBusy("test"); setError("");
+    try {
+      await saveDraft();
+      const data = await api<{ execution: WorkflowExecution }>(`/api/workflows/${workflowId}/test`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ context: parsed }),
+      });
+      setExecutions((current) => [data.execution, ...current]);
+      setActiveExecutionId(data.execution.id);
+      setPanel("executions");
+      onToast(data.execution.status === "completed" ? "Test run completed." : data.execution.status === "failed" ? `Test failed: ${data.execution.error}` : `Test stopped: ${data.execution.status}`);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Test run could not start."); }
+    finally { setBusy(""); }
+  }
+
+  async function publish() {
+    setBusy("publish"); setError("");
+    try {
+      await saveDraft();
+      const data = await api<{ version: number }>(`/api/workflows/${workflowId}/publish`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ changeNote: publishNote }),
+      });
+      setPublishOpen(false); setPublishNote("");
+      await loadWorkflow();
+      onToast(`Workflow published as version ${data.version}.`);
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Workflow could not be published."); }
+    finally { setBusy(""); }
+  }
+
+  async function toggleActive() {
+    if (!workflow) return;
+    setBusy("active"); setError("");
+    try {
+      await api(`/api/workflows/${workflowId}/activate`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ active: !workflow.is_active }),
+      });
+      await loadWorkflow();
+      onToast(workflow.is_active ? "Workflow deactivated." : "Workflow activated.");
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Activation state could not be changed."); }
+    finally { setBusy(""); }
+  }
+
+  async function deleteWorkflow() {
+    if (!window.confirm("Delete this workflow and all its versions and executions? This cannot be undone.")) return;
+    setBusy("delete");
+    try {
+      await api(`/api/workflows/${workflowId}`, { method: "DELETE" });
+      onToast("Workflow deleted.");
+      onBack();
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Workflow could not be deleted."); }
+    finally { setBusy(""); }
+  }
+
+  async function refreshExecutions() {
+    try {
+      const data = await api<{ executions: WorkflowExecution[] }>(`/api/workflows/${workflowId}/executions`);
+      setExecutions(data.executions);
+    } catch { /* keep current executions */ }
+  }
+
+  async function executionAction(executionId: string, action: "approve" | "reject") {
+    setBusy("action"); setError("");
+    try {
+      await api(`/api/workflows/executions/${executionId}/action`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action }),
+      });
+      await refreshExecutions();
+      onToast(action === "approve" ? "Stage approved." : "Stage rejected.");
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Action failed."); }
+    finally { setBusy(""); }
+  }
+
+  async function openPanel(next: "validation" | "executions" | "versions") {
+    setPanel(next);
+    if (next === "versions") {
+      try { const data = await api<{ versions: WorkflowVersion[] }>(`/api/workflows/${workflowId}/versions`); setVersions(data.versions); } catch { /* ignore */ }
+    }
+    if (next === "executions") await refreshExecutions();
+  }
+
+  function restoreVersion(version: WorkflowVersion) {
+    if (!window.confirm(`Load version ${version.version} into the editor? Save as draft to keep it.`)) return;
+    setNodes(version.definition.nodes);
+    setEdges(version.definition.edges);
+    clearSelection();
+    setIssues(validateWorkflow(version.definition));
+    onToast(`Version ${version.version} loaded into the editor.`);
   }
 
   function downloadDiagram() {
-    const width = Math.max(900, ...nodes.map((node) => node.x + NODE_WIDTH + 60));
-    const height = Math.max(520, ...nodes.map((node) => node.y + NODE_HEIGHT + 90));
+    const escape = (value: string) => value.replace(/[<>&"']/g, (char) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" }[char] || char));
     const paths = edges.map((edge) => {
       const from = nodes.find((node) => node.id === edge.source); const to = nodes.find((node) => node.id === edge.target);
       if (!from || !to) return "";
-      const x1 = from.x + NODE_WIDTH; const y1 = from.y + 40; const x2 = to.x; const y2 = to.y + 40;
-      return `<path d="M${x1} ${y1} C${x1 + 55} ${y1},${x2 - 55} ${y2},${x2} ${y2}" fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/><text x="${(x1+x2)/2}" y="${(y1+y2)/2-8}" text-anchor="middle" font-size="12" fill="#64748b">${escapeXml(edge.label)}</text>`;
+      const x1 = from.x + NODE_W; const y1 = from.y + NODE_H / 2; const x2 = to.x; const y2 = to.y + NODE_H / 2;
+      return `<path d="M${x1} ${y1} C${x1 + 40} ${y1},${x2 - 40} ${y2},${x2} ${y2}" fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/><text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle" font-size="11" fill="#64748b">${escape(edge.label || "")}</text>`;
     }).join("");
-    const cards = nodes.map((node) => `<g><rect x="${node.x}" y="${node.y}" width="${NODE_WIDTH}" height="${NODE_HEIGHT}" rx="12" fill="#fff" stroke="${node.kind === "trigger" ? "#ef4444" : "#cbd5e1"}" stroke-width="2"/><text x="${node.x+16}" y="${node.y+34}" font-size="11" fill="#64748b">${escapeXml(node.kind.toUpperCase())}</text><text x="${node.x+16}" y="${node.y+62}" font-size="15" font-weight="700" fill="#0f172a">${escapeXml(node.title)}</text><text x="${node.x+16}" y="${node.y+88}" font-size="11" fill="#64748b">${escapeXml(node.owner)} · ${escapeXml(node.integration)}</text></g>`).join("");
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#94a3b8"/></marker></defs><rect width="100%" height="100%" fill="#f8fafc"/><text x="28" y="34" font-family="Arial" font-size="20" font-weight="700" fill="#0f172a">${escapeXml(workflowName)}</text><text x="28" y="56" font-family="Arial" font-size="12" fill="#64748b">${escapeXml(department)} · ${escapeXml(selectedRequest?.id || "Department workflow")}</text>${paths}${cards}</svg>`;
+    const cards = nodes.map((node) => `<g><rect x="${node.x}" y="${node.y}" width="${NODE_W}" height="${NODE_H}" rx="10" fill="#fff" stroke="${node.type === "start" ? "#ef4444" : node.type === "end" ? "#0d9488" : "#cbd5e1"}" stroke-width="2"/><text x="${node.x + 14}" y="${node.y + 26}" font-size="10" fill="#64748b">${escape(nodeTypeLabel(node.type).toUpperCase())}</text><text x="${node.x + 14}" y="${node.y + 50}" font-size="13" font-weight="700" fill="#0f172a">${escape(node.title)}</text><text x="${node.x + 14}" y="${node.y + 72}" font-size="10" fill="#64748b">${escape(node.config.owner || node.config.role || node.config.department || "")}</text></g>`).join("");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${world.width}" height="${world.height}" viewBox="0 0 ${world.width} ${world.height}"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#94a3b8"/></marker></defs><rect width="100%" height="100%" fill="#f8fafc"/><text x="24" y="30" font-family="Arial" font-size="18" font-weight="700" fill="#0f172a">${escape(name || "Workflow")}</text>${paths}${cards}</svg>`;
     const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
-    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${workflowName.replace(/[^a-z0-9]+/gi, "-").toLowerCase() || "workflow"}.svg`; anchor.click(); URL.revokeObjectURL(url);
-    recordHistory("Diagram downloaded", "Exported the current workflow canvas as an SVG file."); onToast("Workflow diagram downloaded.");
+    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${(name || "workflow").replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.svg`; anchor.click(); URL.revokeObjectURL(url);
   }
 
-  const nodeIssues = useMemo(() => new Map(nodes.filter((node) => node.status === "error").map((node) => [node.id, issues.find((issue) => issue.startsWith(node.title)) || "Execution failed."])), [nodes, issues]);
+  function autoArrange() {
+    setNodes(autoLayout(nodes, edges));
+    setPan({ x: 40, y: 20 });
+    onToast("Nodes arranged by flow level.");
+  }
 
-  if (showHistory) return <div className="flex h-[calc(100vh-126px)] min-h-[520px] flex-col gap-3 overflow-hidden"><header className="flex shrink-0 items-end justify-between"><div><button onClick={() => setShowHistory(false)} className="mb-2 text-[10px] text-slate-500 hover:text-[#E21521]">← Back to diagram</button><p className="text-[10px] font-semibold uppercase tracking-[.16em] text-[#E21521]">Workflow record · {department}</p><h1 className="mt-1 text-xl font-semibold">{workflowName} · History</h1><p className="mt-1 text-[10px] text-slate-500">Complete local change, validation and test history for this workflow.</p></div><button onClick={() => setShowHistory(false)} className="btn-secondary h-8">Open diagram</button></header><section className="surface min-h-0 flex-1 overflow-hidden"><div className="grid grid-cols-[180px_190px_minmax(0,1fr)] border-b border-slate-200 bg-slate-50 px-4 py-3 text-[9px] font-semibold uppercase tracking-wide text-slate-500"><span>Date & time</span><span>Activity</span><span>Details</span></div><div className="h-[calc(100%-42px)] overflow-y-auto">{history.length ? history.map((item) => <div key={item.id} className="grid grid-cols-[180px_190px_minmax(0,1fr)] items-center gap-2 border-b border-slate-100 px-4 py-3 text-[10px]"><time className="text-slate-500">{item.time}</time><strong>{item.action}</strong><span className="text-slate-600">{item.detail}</span></div>) : <div className="p-8 text-center text-[10px] text-slate-500">No history has been recorded for this workflow.</div>}</div></section></div>;
+  if (!workflow) {
+    return <div className="flex min-h-[400px] items-center justify-center text-xs text-slate-500">{error || "Loading workflow…"}{error && <button type="button" className="ml-2 text-[#E21521] underline" onClick={onBack}>Back</button>}</div>;
+  }
 
-  return (
-    <div className="flex h-[calc(100vh-126px)] min-h-[520px] flex-col gap-3 overflow-hidden bg-slate-50 p-1">
-      <div className="flex shrink-0 flex-wrap items-end justify-between gap-3">
-        <div>
-          <button type="button" onClick={onBack} className="mb-2 text-[10px] text-slate-500 hover:text-[#E21521]">← Workflow library</button>
-          <p className="mb-1 text-[10px] font-semibold uppercase tracking-[.16em] text-[#E21521]">Automation design · DSA</p>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">{workflowName}</h1>
-          <p className="mt-1 text-[11px] text-slate-500">{selectedRequest ? `Request ${selectedRequest.id} · ${selectedRequest.status} · ${selectedRequest.department}` : "Department workflow · saved separately from request workflows"}</p>
-        </div>
+  const errors = issues.filter((issue) => issue.level === "error");
+  const warnings = issues.filter((issue) => issue.level === "warning");
+
+  return <div className="flex min-h-[calc(100vh-140px)] flex-col gap-3">
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="min-w-0">
+        <button type="button" onClick={onBack} className="mb-2 inline-flex items-center gap-1 text-[10px] text-slate-500 hover:text-[#E21521]"><ArrowLeft size={12} />Workflow library</button>
         <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => setShowHistory(true)} className="btn-secondary h-8 text-[10px]"><History size={13}/>History <span className="text-slate-400">{history.length}</span></button>
-          <button type="button" onClick={downloadDiagram} className="btn-secondary h-8 text-[10px]"><Download size={13}/>Download diagram</button>
-          <button type="button" onClick={onDelete} className="btn-secondary h-8 text-[10px] text-rose-700"><Trash2 size={13}/>Delete</button>
-          <button type="button" onClick={() => { setPublished(false); recordHistory("Draft saved", "Saved on this device for the selected request."); onToast("Workflow draft saved on this device."); }} className="btn-secondary h-8 text-[10px]"><Save size={13}/>Save draft</button>
-          <button type="button" onClick={() => { const errors = validateFlow(); if (errors.length) { onToast("Fix the workflow issues before publishing."); return; } setPublished(true); recordHistory("Workflow published", "Published in the UI prototype."); onToast("Workflow published in the prototype."); }} className="btn-primary h-8 text-[10px]"><Check size={13}/>{published ? "Published" : "Publish"}</button>
+          <input aria-label="Workflow name" className="field h-9 w-[min(320px,70vw)] text-sm font-semibold" value={name} onChange={(event) => setName(event.target.value)} />
+          <span className={`px-2 py-1 text-[9px] font-semibold ${workflow.status === "published" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"}`}>{workflow.status === "published" ? `Published · v${workflow.active_version || 1}` : "Draft"}</span>
+          <span className={`px-2 py-1 text-[9px] font-medium ${workflow.is_active ? "bg-blue-50 text-blue-700" : "bg-slate-100 text-slate-500"}`}>{workflow.is_active ? "Active" : "Inactive"}</span>
         </div>
+        <p className="mt-1 text-[10px] text-slate-500">{workflowModuleLabel(module)}{departmentCode ? ` · ${departmentCode}` : ""} · {nodes.length} nodes · {edges.length} connections{workflow.published_at ? ` · Last published ${new Date(workflow.published_at).toLocaleString()}` : ""}</p>
       </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <button type="button" onClick={() => void openPanel("versions")} className="btn-secondary h-8 text-[10px]"><History size={13} />Versions <span className="text-slate-400">{versions.length || ""}</span></button>
+        <button type="button" onClick={downloadDiagram} className="btn-secondary h-8 text-[10px]"><Download size={13} />Diagram</button>
+        <button type="button" onClick={deleteWorkflow} disabled={busy === "delete"} className="btn-secondary h-8 text-[10px] text-rose-700"><Trash2 size={13} />Delete</button>
+        <button type="button" onClick={() => void saveDraft()} disabled={busy === "save"} className="btn-secondary h-8 text-[10px]">{busy === "save" ? <LoaderCircle size={13} className="animate-spin" /> : <Save size={13} />}Save draft</button>
+        <button type="button" onClick={() => void runTest()} disabled={busy === "test"} className="btn-secondary h-8 text-[10px]">{busy === "test" ? <LoaderCircle size={13} className="animate-spin" /> : <Play size={13} />}Test run</button>
+        <button type="button" onClick={() => setPublishOpen(true)} className="btn-primary h-8 text-[10px]"><Send size={13} />Publish</button>
+        {workflow.status === "published" && <button type="button" onClick={() => void toggleActive()} disabled={busy === "active"} className="btn-secondary h-8 text-[10px]">{workflow.is_active ? "Deactivate" : "Activate"}</button>}
+      </div>
+    </div>
 
-      <section ref={editorRef} className="surface flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <input aria-label="Workflow name" className="field h-8 w-[220px] text-[10px]" value={workflowName} onChange={(event) => { setWorkflowName(event.target.value); onRename(event.target.value); setActiveTemplate("Custom workflow"); setPublished(false); }} onBlur={() => recordHistory("Workflow renamed", workflowName)}/>
-            <span className={`inline-flex items-center gap-1 px-2 py-1 text-[9px] font-medium ${published ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}><span className={`h-1.5 w-1.5 rounded-full ${published ? "bg-emerald-500" : "bg-amber-500"}`}/>{published ? "Published" : "Draft"}</span>
-            <select aria-label="Load workflow template" className="field h-8 w-[190px] text-[10px]" value={flowTemplates.some((item) => item.name === activeTemplate) ? activeTemplate : ""} onChange={(event) => { const template = flowTemplates.find((item) => item.name === event.target.value); if (template) { if (selectedRequest && template.department !== selectedRequest.department) { onToast("Choose a template for the request’s department."); return; } setDepartment(template.department); loadTemplate(template); } }}>
-              <option value="">Custom workflow</option>{flowTemplates.map((template) => <option key={template.name} value={template.name}>{template.name}</option>)}
-            </select>
+    {error && <div role="alert" className="flex items-center gap-2 border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"><AlertTriangle size={14} />{error}<button type="button" className="ml-auto" onClick={() => setError("")}><X size={13} /></button></div>}
+
+    <div ref={editorRef} className="surface flex min-h-[640px] flex-1 flex-col overflow-hidden">
+      <div className="grid min-h-0 flex-1 lg:grid-cols-[210px_minmax(0,1fr)_300px]">
+        <aside className="max-h-[300px] overflow-y-auto border-b border-slate-200 bg-slate-50/60 p-2.5 lg:max-h-none lg:border-b-0 lg:border-r">
+          <h3 className="px-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Node library</h3>
+          <p className="mt-1 px-1 text-[9px] text-slate-400">Click a node to add it. Drag nodes on the canvas.</p>
+          <div className="mt-2 space-y-3">
+            {NODE_GROUPS.map((group) => <div key={group}>
+              <h4 className="px-1 pb-1 text-[9px] font-semibold uppercase tracking-wide text-slate-400">{group}</h4>
+              <div className="grid grid-cols-2 gap-1 lg:grid-cols-1">
+                {NODE_TYPES.filter((item) => item.group === group).map((item) => {
+                  const Icon = TYPE_ICONS[item.type];
+                  return <button key={item.type} type="button" onClick={() => addNode(item.type)} title={item.description} className="flex items-center gap-1.5 border border-slate-200 bg-white px-2 py-1.5 text-left text-[9px] font-medium text-slate-600 hover:border-slate-300 hover:text-slate-900">
+                    <Icon size={12} className="shrink-0 text-slate-500" /><span className="truncate">{item.label}</span>
+                  </button>;
+                })}
+              </div>
+            </div>)}
           </div>
-          <div className="flex items-center gap-1">
-            <button title="Zoom out" onClick={() => zoomBy(-0.15)} className="grid h-8 w-8 place-items-center border border-slate-200 hover:bg-slate-50"><ZoomOut size={14}/></button>
-            <span className="w-10 text-center text-[9px] text-slate-500">{Math.round(zoom * 100)}%</span>
-            <button title="Zoom in" onClick={() => zoomBy(0.15)} className="grid h-8 w-8 place-items-center border border-slate-200 hover:bg-slate-50"><ZoomIn size={14}/></button>
-            <button title="Fit canvas" onClick={fitCanvas} className="grid h-8 w-8 place-items-center border border-slate-200 hover:bg-slate-50"><RotateCcw size={13}/></button>
-            <button title="Arrange workflow" onClick={autoArrange} className="btn-secondary h-8 text-[9px]">Arrange</button>
-            <button title="Open diagram fullscreen" onClick={toggleFullscreen} className="grid h-8 w-8 place-items-center border border-slate-200 hover:bg-slate-50"><Maximize2 size={13}/></button>
-            <button title="Toggle properties" aria-pressed={showInspector} onClick={() => setShowInspector((value) => !value)} className="grid h-8 w-8 place-items-center border border-slate-200 hover:bg-slate-50"><Settings2 size={14}/></button>
+        </aside>
+
+        <div className="relative min-h-[480px]">
+          <div className="absolute left-2 top-2 z-20 flex items-center gap-1">
+            <button type="button" title="Zoom out" onClick={() => setZoom((value) => Math.max(0.4, value - 0.1))} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><span className="text-xs">−</span></button>
+            <span className="border border-slate-200 bg-white px-1.5 py-1 text-[9px] text-slate-500">{Math.round(zoom * 100)}%</span>
+            <button type="button" title="Zoom in" onClick={() => setZoom((value) => Math.min(1.6, value + 0.1))} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><Plus size={12} /></button>
+            <button type="button" title="Fit view" onClick={() => { setZoom(1); setPan({ x: 40, y: 20 }); }} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><RotateCcw size={12} /></button>
+            <button type="button" title="Arrange nodes" onClick={autoArrange} className="h-7 border border-slate-200 bg-white px-2 text-[9px] text-slate-600">Arrange</button>
+            <button type="button" title="Fullscreen" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void editorRef.current?.requestFullscreen(); }} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><Maximize2 size={12} /></button>
           </div>
-        </div>
+          {connectingFrom && <div className="absolute left-1/2 top-2 z-30 flex -translate-x-1/2 items-center gap-2 border border-[#E21521]/30 bg-white px-3 py-1.5 text-[9px] font-medium text-slate-700 shadow"><GitBranch size={12} className="text-[#E21521]" />Click a target node to connect<button type="button" onClick={() => setConnectingFrom("")} className="ml-1 underline">Cancel</button></div>}
 
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50/70 px-3 py-2">
-          {nodeKinds.map(({ kind, label, icon: Icon }) => <button key={kind} type="button" disabled={kind === "trigger" && nodes.some((node) => node.kind === "trigger")} title={kind === "trigger" && nodes.some((node) => node.kind === "trigger") ? "Only one required trigger is allowed" : undefined} onClick={() => addNode(kind)} className="inline-flex h-7 items-center gap-1.5 border border-slate-200 bg-white px-2 text-[9px] font-medium text-slate-600 hover:border-slate-300 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40"><Plus size={11}/><Icon size={12}/>{label}</button>)}
-          <span className="ml-auto hidden items-center gap-1.5 text-[9px] text-slate-400 sm:flex"><MousePointer2 size={12}/>Drag nodes · drag canvas to pan · wheel to zoom</span>
-          <div className="ml-auto flex items-center gap-1.5 sm:ml-0"><button type="button" onClick={validateFlow} disabled={running} className="btn-secondary h-7 text-[9px]"><ShieldCheck size={12}/>Validate</button><button type="button" onClick={runTest} disabled={running} className="btn-secondary h-7 text-[9px]">{running ? <LoaderCircle size={12} className="animate-spin"/> : <Play size={12}/>}{running ? "Running…" : "Run test"}</button></div>
-        </div>
-
-        <div className="relative flex min-h-0 flex-1">
-          <div ref={canvasRef} className="workflow-canvas relative min-w-0 flex-1 touch-none select-none overflow-hidden" onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={stopPointer} onPointerCancel={stopPointer} onWheel={(event) => { event.preventDefault(); zoomBy(event.deltaY > 0 ? -0.08 : 0.08); }}>
-            <div className="absolute inset-0" data-canvas-bg="true"/>
-            <div className="absolute left-0 top-0" style={{ width: FLOW_WIDTH, height: FLOW_HEIGHT, transform: `translate(${translateX}px,${translateY}px) scale(${scale})`, transformOrigin: "0 0" }}>
-              <svg className="pointer-events-none absolute inset-0 overflow-visible" width={FLOW_WIDTH} height={FLOW_HEIGHT} viewBox={`0 0 ${FLOW_WIDTH} ${FLOW_HEIGHT}`} aria-label="Workflow connections">
-                <defs><marker id="flow-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#94a3b8"/></marker></defs>
+          <div ref={canvasRef} className="workflow-canvas relative h-full min-h-[480px] w-full touch-none select-none overflow-hidden"
+            onPointerDown={handleCanvasPointerDown} onPointerMove={handleCanvasPointerMove} onPointerUp={stopCanvasPointer} onPointerCancel={stopCanvasPointer}
+            onWheel={(event) => { event.preventDefault(); setZoom((value) => Math.max(0.4, Math.min(1.6, value + (event.deltaY > 0 ? -0.08 : 0.08)))); }}
+            onClick={(event) => { if (event.target === event.currentTarget) { clearSelection(); setConnectingFrom(""); } }}>
+            <div className="absolute left-0 top-0" style={{ width: world.width, height: world.height, transform: `translate(${pan.x}px,${pan.y}px) scale(${zoom})`, transformOrigin: "0 0" }}>
+              <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={world.width} height={world.height} aria-label="Workflow connections">
+                <defs><marker id="builder-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#94a3b8" /></marker></defs>
                 {edges.map((edge) => {
-                  const from = nodes.find((node) => node.id === edge.source);
-                  const to = nodes.find((node) => node.id === edge.target);
+                  const from = nodes.find((node) => node.id === edge.source); const to = nodes.find((node) => node.id === edge.target);
                   if (!from || !to) return null;
-                  const reverse = to.x < from.x;
-                  const x1 = reverse ? from.x : from.x + NODE_WIDTH;
-                  const y1 = from.y + 32;
-                  const x2 = reverse ? to.x + NODE_WIDTH : to.x;
-                  const y2 = to.y + 32;
-                  const curve = Math.max(44, Math.abs(x2 - x1) * 0.48);
-                  const direction = reverse ? -1 : 1;
-                  const path = `M ${x1} ${y1} C ${x1 + direction * curve} ${y1}, ${x2 - direction * curve} ${y2}, ${x2} ${y2}`;
-                  return <g key={edge.id} data-edge-id={edge.id} className="pointer-events-auto cursor-pointer" onClick={() => setSelectedId(edge.source)}><path d={path} fill="none" stroke={edge.id === "selected" ? "#E21521" : "#8b99ab"} strokeWidth="2.2" markerEnd="url(#flow-arrow)"/><path d={path} fill="none" stroke="transparent" strokeWidth="16"/><g transform={`translate(${(x1 + x2) / 2 - 36},${(y1 + y2) / 2 - 11})`}><rect width="72" height="19" rx="3" fill="var(--flow-edge-label, #ffffff)" stroke="var(--flow-edge-border, #d7dee8)"/><text x="36" y="13" textAnchor="middle" fontSize="9" fill="var(--flow-edge-text, #64748b)">{edge.label || "Next"}</text></g></g>;
+                  const reverse = to.x + NODE_W / 2 < from.x + NODE_W / 2;
+                  const x1 = reverse ? from.x : from.x + NODE_W; const y1 = from.y + NODE_H / 2;
+                  const x2 = reverse ? to.x + NODE_W : to.x; const y2 = to.y + NODE_H / 2;
+                  const curve = Math.max(40, Math.abs(x2 - x1) * 0.45);
+                  const dir = reverse ? -1 : 1;
+                  const path = `M ${x1} ${y1} C ${x1 + dir * curve} ${y1}, ${x2 - dir * curve} ${y2}, ${x2} ${y2}`;
+                  const active = selectedEdgeId === edge.id;
+                  return <g key={edge.id} className="pointer-events-auto cursor-pointer" onClick={(event) => { event.stopPropagation(); clearSelection(); setSelectedEdgeId(edge.id); }}>
+                    <path d={path} fill="none" stroke={active ? "#E21521" : "#8b99ab"} strokeWidth={active ? "2.6" : "2"} markerEnd="url(#builder-arrow)" />
+                    <path d={path} fill="none" stroke="transparent" strokeWidth="16" />
+                    <g transform={`translate(${(x1 + x2) / 2 - 36},${(y1 + y2) / 2 - 11})`}>
+                      <rect width="72" height="19" rx="3" fill="#ffffff" stroke={active ? "#E21521" : "#d7dee8"} />
+                      <text x="36" y="13" textAnchor="middle" fontSize="9" fill="#64748b">{(edge.label || "Next").slice(0, 12)}</text>
+                    </g>
+                  </g>;
                 })}
               </svg>
               {nodes.map((node) => {
-                const definition = nodeKinds.find((item) => item.kind === node.kind)!;
-                const Icon = definition.icon;
-                return <article key={node.id} data-flow-node={node.id} onClick={() => selectFlowNode(node.id)} className={`workflow-node workflow-node-${node.kind} absolute ${selectedId === node.id ? "is-selected" : ""} ${node.status === "error" ? "has-error" : ""} ${connectingFromId ? "cursor-crosshair" : ""}`} style={{ left: node.x, top: node.y, width: NODE_WIDTH, height: NODE_HEIGHT }}>
-                  <div data-drag-node={node.id} title="Drag to arrange this step" className="workflow-icon-tile relative mx-auto grid h-16 w-16 cursor-grab place-items-center border shadow-sm active:cursor-grabbing"><Icon className="workflow-node-icon" size={25}/><span className={`absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full border-2 border-white ${node.status === "success" ? "bg-emerald-500 text-white" : node.status === "error" ? "bg-red-600 text-white" : node.status === "running" ? "bg-blue-600 text-white" : "bg-slate-400 text-white"}`} title={`Execution: ${node.status}`}>{node.status === "success" ? <Check size={10}/> : node.status === "error" ? <AlertTriangle size={10}/> : node.status === "running" ? <LoaderCircle size={10} className="animate-spin"/> : <span className="h-1 w-1 rounded-full bg-white"/>}</span></div>
-                  <div className="mt-2 px-1 text-center"><h3 className="truncate text-[11px] font-semibold" title={node.title}>{node.title}</h3><p className="mt-0.5 truncate text-[9px] leading-3 text-slate-500" title={`${node.integration} · ${node.owner}`}>{node.integration} · {node.owner}</p>{nodeIssues.has(node.id) && <p className="mt-1 flex items-center justify-center gap-1 truncate text-[8px] font-semibold text-red-600"><AlertTriangle size={10}/>{nodeIssues.get(node.id)}</p>}</div>
-                  <button type="button" aria-label={`Connect into ${node.title}`} title={connectingFromId ? "Click to connect here" : "Choose as connection target"} className="flow-handle flow-handle-in" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); if (connectingFromId && connectingFromId !== node.id) connectNodes(connectingFromId, node.id); else setSelectedId(node.id); }}/>
-                  <button type="button" aria-label={`Connect from ${node.title}`} title="Click to start a connection, then choose another step" className="flow-handle flow-handle-out" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); setSelectedId(node.id); setConnectingFromId((current) => current === node.id ? null : node.id); setLogs((current) => [newRunLog("info", `Choose a target step for ${node.title}.`), ...current].slice(0, 8)); }}/>
+                const Icon = TYPE_ICONS[node.type];
+                const status = nodeStates[node.id]?.status || "idle";
+                const active = selectedNodeId === node.id;
+                return <article key={node.id} data-node-id={node.id} onClick={(event) => { event.stopPropagation(); if (connectingFrom && connectingFrom !== node.id) connect(connectingFrom, node.id); else { setSelectedNodeId(node.id); setSelectedEdgeId(""); } }}
+                  className={`absolute cursor-move border-2 bg-white p-2 shadow-sm transition hover:shadow-md ${active ? "border-[#E21521] ring-2 ring-[#E21521]/20" : status === "success" ? "border-emerald-300" : status === "failed" ? "border-rose-400" : status === "waiting" ? "border-amber-300" : "border-slate-200"}`}
+                  style={{ left: node.x, top: node.y, width: NODE_W, height: NODE_H }}>
+                  <div className="flex items-center gap-1.5">
+                    <span className={`grid h-6 w-6 shrink-0 place-items-center rounded border ${node.type === "start" ? "border-rose-200 bg-rose-50 text-rose-600" : node.type === "end" ? "border-teal-200 bg-teal-50 text-teal-700" : node.type === "approval" ? "border-amber-200 bg-amber-50 text-amber-700" : node.type === "condition" || node.type === "branch" ? "border-violet-200 bg-violet-50 text-violet-700" : "border-blue-200 bg-blue-50 text-blue-700"}`}><Icon size={13} /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[7px] font-bold uppercase tracking-wider text-slate-400">{nodeTypeLabel(node.type)}</span>
+                      <b className="block truncate text-[10px] text-slate-800">{node.title}</b>
+                    </span>
+                  </div>
+                  <p className="mt-1 truncate text-[8px] text-slate-500">{node.config.owner || node.config.role || node.config.department || node.description}</p>
+                  {status !== "idle" && <span className={`absolute -right-1.5 -top-1.5 rounded px-1 py-0.5 text-[7px] font-semibold text-white ${status === "success" ? "bg-emerald-500" : status === "failed" ? "bg-rose-600" : status === "waiting" ? "bg-amber-500" : status === "running" ? "bg-blue-600" : "bg-slate-400"}`}>{status}</span>}
+                  {nodes.some((item) => item.type === "start" && item.id === node.id) && null}
+                  <button type="button" aria-label={`Connect from ${node.title}`} title="Start a connection from this node" onClick={(event) => { event.stopPropagation(); setSelectedNodeId(node.id); setSelectedEdgeId(""); setConnectingFrom((current) => current === node.id ? "" : node.id); }}
+                    className={`absolute -right-2 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white shadow ${connectingFrom === node.id ? "bg-[#E21521]" : "bg-slate-400 hover:bg-[#E21521]"}`} />
+                  <span className="absolute -left-2 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white bg-slate-300 shadow" />
                 </article>;
               })}
             </div>
-            {issues.length > 0 && <div className="absolute bottom-3 left-3 z-10 max-w-[min(430px,calc(100%-24px))] border border-rose-200 bg-white/95 p-2.5 shadow-lg"><div className="flex items-center gap-2 text-[9px] font-semibold text-rose-700"><AlertTriangle size={13}/>{issues.length} workflow issue{issues.length === 1 ? "" : "s"}</div><ul className="mt-1 space-y-0.5 text-[9px] text-slate-600">{issues.slice(0, 3).map((issue) => <li key={issue}>· {issue}</li>)}</ul></div>}
-            {connectingFromId && <div className="absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2 border border-[#E21521]/20 bg-white/95 px-3 py-1.5 text-[9px] font-medium text-slate-700 shadow"><GitBranch size={12} className="text-[#E21521]"/>Choose a destination step<button type="button" onClick={() => setConnectingFromId(null)} className="ml-1 text-slate-500 underline">Cancel</button></div>}
-            <div className="absolute bottom-3 right-3 flex items-center gap-1 border border-slate-200 bg-white/90 px-2 py-1 text-[8px] text-slate-500"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500"/>Department-owned · {department}</div>
-          </div>
-
-          {showInspector && <aside className="workflow-inspector absolute inset-y-2 right-2 z-20 flex w-[min(310px,calc(100%-16px))] flex-col border border-slate-200 bg-white shadow-xl xl:static xl:inset-auto xl:z-auto xl:w-[290px] xl:shrink-0 xl:border-0 xl:border-l xl:shadow-none">
-            <div className="flex h-10 shrink-0 items-center justify-between border-b border-slate-200 px-3"><div className="flex items-center gap-2 text-[10px] font-semibold"><Settings2 size={13}/>Step settings</div><button title="Close properties" onClick={() => setShowInspector(false)} className="grid h-6 w-6 place-items-center text-slate-500 hover:bg-slate-100"><X size={13}/></button></div>
-            {selectedNode ? <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
-              <label className="field-label !mb-0">Step name<input className="field mt-1 h-8 text-[10px]" value={selectedNode.title} onChange={(event) => updateNode(selectedNode.id, { title: event.target.value })}/></label>
-              <label className="field-label !mb-0">Step type<select disabled={selectedNode.kind === "trigger"} className="field mt-1 h-8 text-[10px] disabled:opacity-60" value={selectedNode.kind} onChange={(event) => updateNode(selectedNode.id, { kind: event.target.value as NodeKind })}>{nodeKinds.map((item) => <option key={item.kind} value={item.kind} disabled={item.kind === "trigger" && nodes.some((node) => node.id !== selectedNode.id && node.kind === "trigger")}>{item.label}</option>)}</select></label>
-              <label className="field-label !mb-0">Assigned owner<input className="field mt-1 h-8 text-[10px]" value={selectedNode.owner} onChange={(event) => updateNode(selectedNode.id, { owner: event.target.value })}/></label>
-              <label className="field-label !mb-0">Integration / action<input className="field mt-1 h-8 text-[10px]" value={selectedNode.integration} onChange={(event) => updateNode(selectedNode.id, { integration: event.target.value })}/></label>
-              <label className="field-label !mb-0">What happens<textarea className="field mt-1 h-14 resize-none py-1.5 text-[9px]" value={selectedNode.detail} onChange={(event) => updateNode(selectedNode.id, { detail: event.target.value })}/></label>
-              <label className="flex items-center gap-2 text-[9px] text-slate-600"><input type="checkbox" checked={selectedNode.simulateFailure} onChange={(event) => updateNode(selectedNode.id, { simulateFailure: event.target.checked })} className="accent-[#E21521]"/>Simulate a failure on test</label>
-              <div className="space-y-1.5 border-t border-slate-200 pt-2">
-                <p className="text-[9px] font-semibold">Connect this step to</p>
-                <select aria-label="Choose a connected step" className="field h-8 text-[9px]" value={targetId} onChange={(event) => setTargetId(event.target.value)}><option value="">Choose next step</option>{nodes.filter((node) => node.id !== selectedNode.id).map((node) => <option key={node.id} value={node.id}>{node.title}</option>)}</select>
-                <input aria-label="Connection condition" className="field h-8 text-[9px]" value={edgeLabel} onChange={(event) => setEdgeLabel(event.target.value)} placeholder="Condition (e.g. Approved)"/>
-                <button type="button" disabled={!targetId} onClick={connectSelectedNode} className="btn-secondary h-7 w-full text-[9px]"><GitBranch size={12}/>Add connection</button>
-              </div>
-              <div className="flex gap-2 border-t border-slate-200 pt-2"><button type="button" disabled={selectedNode.kind === "trigger"} title={selectedNode.kind === "trigger" ? "The required trigger cannot be deleted" : undefined} onClick={removeSelectedNode} className="btn-secondary h-7 flex-1 text-[9px] text-rose-700 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 size={12}/>{selectedNode.kind === "trigger" ? "Required trigger" : "Remove step"}</button></div>
-            </div> : <div className="p-4 text-[10px] text-slate-500">Select a node to edit its owner, action and connections.</div>}
-          </aside>}
-        </div>
-
-        <div className="flex h-[126px] shrink-0 flex-col border-t border-slate-200 bg-white/80">
-          <div className="flex h-9 shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-3">
-            <div className="inline-flex items-center gap-1.5 px-2 text-[9px] font-semibold"><Activity size={12}/>Execution & validation <span className="text-[8px] text-slate-400">{logs.length}</span></div>
-            <div className="flex items-center gap-3"><button type="button" onClick={() => setShowHistory(true)} className="text-[9px] font-medium text-[#E21521] hover:underline">View full workflow history</button><span className="truncate text-[8px] text-slate-400">Latest {logs.length} events</span></div>
-          </div>
-          <div className="flex min-h-0 flex-1 flex-wrap content-start gap-x-5 gap-y-1 overflow-hidden px-3 py-2">
-            {logs.slice(0, 4).map((log, index) => <div key={`${log.time}-${index}-${log.message}`} className={`flex max-w-full items-center gap-1.5 truncate text-[8px] ${log.tone === "error" ? "text-rose-700" : log.tone === "success" ? "text-emerald-700" : "text-slate-500"}`}><span className="shrink-0 font-mono opacity-70">{log.time}</span>{log.tone === "error" ? <AlertTriangle size={10} className="shrink-0"/> : log.tone === "success" ? <Check size={10} className="shrink-0"/> : <Clock3 size={10} className="shrink-0"/>}<span className="truncate">{log.message}</span></div>)}
-            {!logs.length && <span className="text-[9px] text-slate-400">No runs yet. Validate or run a test to see results here.</span>}
+            <div className="pointer-events-none absolute bottom-2 left-2 z-10 flex items-center gap-1.5 border border-slate-200 bg-white/90 px-2 py-1 text-[8px] text-slate-500"><MousePointer2 size={10} />Drag node to move · drag canvas to pan · wheel to zoom · use node handles to connect</div>
           </div>
         </div>
-      </section>
+
+        <aside className="max-h-[420px] overflow-y-auto border-t border-slate-200 bg-slate-50/60 p-3 lg:max-h-none lg:border-l lg:border-t-0">
+          {selectedNode ? <NodeInspector key={selectedNode.id} node={selectedNode} nodes={nodes} onUpdate={(patch) => updateNode(selectedNode.id, patch)} onConfig={(patch) => updateConfig(selectedNode.id, patch)} onPermissions={(patch) => updatePermissions(selectedNode.id, patch)} onConnect={(target) => connect(selectedNode.id, target)} onDelete={() => removeNode(selectedNode.id)} />
+            : selectedEdge ? <div className="space-y-3">
+              <div className="flex items-center justify-between"><h3 className="text-[11px] font-semibold text-slate-800">Connection settings</h3><button type="button" onClick={clearSelection}><X size={13} /></button></div>
+              <p className="text-[9px] text-slate-500">{nodes.find((item) => item.id === selectedEdge.source)?.title} → {nodes.find((item) => item.id === selectedEdge.target)?.title}</p>
+              <label className="field-label !mb-0">Label<input className="field mt-1 h-8 text-[10px]" value={selectedEdge.label} onChange={(event) => setEdges((current) => current.map((edge) => edge.id === selectedEdge.id ? { ...edge, label: event.target.value } : edge))} /></label>
+              <label className="field-label !mb-0">Condition (optional)<input className="field mt-1 h-8 text-[10px]" value={selectedEdge.condition || ""} onChange={(event) => setEdges((current) => current.map((edge) => edge.id === selectedEdge.id ? { ...edge, condition: event.target.value } : edge))} placeholder="e.g. approved / rejected / value" /></label>
+              <button type="button" onClick={() => { setEdges((current) => current.filter((edge) => edge.id !== selectedEdge.id)); clearSelection(); }} className="btn-secondary h-8 w-full text-[10px] text-rose-700"><Trash2 size={12} />Delete connection</button>
+            </div>
+            : <div className="space-y-3">
+              <div><h3 className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Workflow settings</h3><p className="mt-1 text-[9px] text-slate-400">Select a node to edit its properties, or edit the workflow metadata here.</p></div>
+              <label className="field-label !mb-0">Description<textarea className="field mt-1 h-20 py-1.5 text-[10px]" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="What does this workflow do?" /></label>
+              <label className="field-label !mb-0">Module<select className="field mt-1 h-8 text-[10px]" value={module} onChange={(event) => setModule(event.target.value)}>{MODULE_OPTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
+              <label className="field-label !mb-0">Department code<input className="field mt-1 h-8 text-[10px]" value={departmentCode} onChange={(event) => setDepartmentCode(event.target.value.toUpperCase())} placeholder="e.g. HRA" /></label>
+              <label className="field-label !mb-0">Test context (JSON)<textarea className="field mt-1 h-20 font-mono text-[9px]" value={testContext} onChange={(event) => setTestContext(event.target.value)} placeholder='{"priority":"high"}' /></label>
+            </div>}
+        </aside>
+      </div>
+
+      <div className="flex h-[210px] shrink-0 flex-col border-t border-slate-200 bg-white">
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-slate-200 px-2">
+          {([["validation", `Validation (${errors.length} errors, ${warnings.length} warnings)`], ["executions", `Execution logs (${executions.length})`], ["versions", `Version history (${versions.length})`]] as const).map(([key, label]) => <button key={key} type="button" onClick={() => void openPanel(key)} className={`px-2.5 py-1 text-[10px] font-medium ${panel === key ? "bg-rose-50 text-[#b81720]" : "text-slate-500 hover:text-slate-800"}`}>{label}</button>)}
+          <span className="ml-auto hidden text-[9px] text-slate-400 sm:block">{workflow.updated_at ? `Draft updated ${new Date(workflow.updated_at).toLocaleString()}` : ""}</span>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
+          {panel === "validation" && <div className="space-y-1.5">
+            <button type="button" onClick={() => setIssues(validateWorkflow(definition))} className="btn-secondary h-7 text-[9px]"><ShieldCheck size={12} />Run validation</button>
+            {!issues.length && <p className="text-[10px] text-emerald-700">Workflow is valid: one Start, reachable steps and valid connections.</p>}
+            {issues.map((issue, index) => <div key={index} className={`flex items-start gap-1.5 text-[10px] ${issue.level === "error" ? "text-rose-700" : "text-amber-700"}`}><AlertTriangle size={12} className="mt-0.5 shrink-0" /><span>{issue.message}</span>{issue.nodeId && <button type="button" className="ml-auto text-slate-500 underline" onClick={() => { setSelectedNodeId(issue.nodeId!); setSelectedEdgeId(""); }}>select node</button>}</div>)}
+          </div>}
+          {panel === "executions" && <div className="space-y-3">
+            {!executions.length && <p className="text-[10px] text-slate-500">No executions yet. Click “Test run” to execute this workflow through the engine.</p>}
+            <div className="grid gap-3 lg:grid-cols-[260px_minmax(0,1fr)]">
+              {executions.length > 0 && <div className="space-y-1">
+                {executions.map((execution) => <button key={execution.id} type="button" onClick={() => setActiveExecutionId(execution.id)} className={`w-full border px-2 py-1.5 text-left text-[9px] ${activeExecutionId === execution.id ? "border-[#E21521] bg-rose-50/50" : "border-slate-200 hover:bg-slate-50"}`}>
+                  <span className="flex items-center justify-between"><b>{execution.mode} run</b><b className={STATUS_BADGE[execution.status] || "text-slate-600"}>{execution.status}</b></span>
+                  <span className="mt-0.5 block text-slate-500">{new Date(execution.started_at).toLocaleString()}{execution.version_number ? ` · v${execution.version_number}` : ""}</span>
+                </button>)}
+              </div>}
+              {activeExecution && <div className="min-w-0 border border-slate-200 bg-slate-50/60 p-2.5">
+                <WorkflowExecutionViewer execution={activeExecution} definition={definition} />
+                {activeExecution.status === "waiting" && <div className="mt-2 flex gap-2"><button type="button" disabled={busy === "action"} onClick={() => void executionAction(activeExecution.id, "approve")} className="btn-primary h-7 text-[9px]"><Check size={12} />Approve</button><button type="button" disabled={busy === "action"} onClick={() => void executionAction(activeExecution.id, "reject")} className="btn-secondary h-7 text-[9px] text-rose-700"><XCircle size={12} />Reject</button></div>}
+              </div>}
+            </div>
+          </div>}
+          {panel === "versions" && <div className="space-y-1.5">
+            {!versions.length && <p className="text-[10px] text-slate-500">No published versions yet. Publish the workflow to create version 1.</p>}
+            {versions.map((version) => <div key={version.id} className="flex flex-wrap items-center gap-2 border border-slate-200 px-2 py-1.5 text-[10px]">
+              <b>v{version.version}</b>
+              <span className="text-slate-500">{new Date(version.created_at).toLocaleString()}{version.published_by_name ? ` · ${version.published_by_name}` : ""}</span>
+              <span className="min-w-0 flex-1 truncate text-slate-600">{version.change_note}</span>
+              <span className="text-[9px] text-slate-400">{version.definition.nodes.length} nodes</span>
+              <button type="button" onClick={() => restoreVersion(version)} className="btn-secondary h-6 text-[9px]">Load into editor</button>
+            </div>)}
+          </div>}
+        </div>
+      </div>
     </div>
-  );
+
+    {publishOpen && <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/40 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishOpen(false); }}>
+      <div role="dialog" aria-modal="true" className="surface w-full max-w-md p-5 shadow-2xl">
+        <div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-semibold">Publish workflow</h2><button type="button" onClick={() => setPublishOpen(false)}><X size={16} /></button></div>
+        <p className="text-[10px] leading-4 text-slate-500">Publishing creates an immutable version. Running executions keep the version they started with, so they are not changed by this publish.</p>
+        {errors.length > 0 && <p className="mt-2 border border-rose-200 bg-rose-50 p-2 text-[10px] text-rose-700">{errors.length} validation error(s) must be fixed before publishing: {errors[0].message}</p>}
+        <label className="field-label mt-3">Change note<input autoFocus className="field mt-1" value={publishNote} onChange={(event) => setPublishNote(event.target.value)} placeholder="What changed?" /></label>
+        <div className="mt-4 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setPublishOpen(false)}>Cancel</button><button type="button" className="btn-primary" disabled={busy === "publish" || errors.length > 0} onClick={() => void publish()}>{busy === "publish" ? <LoaderCircle size={13} className="animate-spin" /> : <Send size={13} />}Publish version</button></div>
+      </div>
+    </div>}
+  </div>;
 }

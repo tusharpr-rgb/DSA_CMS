@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session
 from app.models import ExitAttachment, ExitCase
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
-STORAGE_PATH = Path(os.environ.get("EXIT_STORAGE_PATH", "/var/lib/dsa-exit/uploads")).resolve()
+STORAGE_PATH = Path(
+    os.environ.get("EXIT_STORAGE_PATH") or (Path(__file__).resolve().parents[1] / "uploads")
+).resolve()
 DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 

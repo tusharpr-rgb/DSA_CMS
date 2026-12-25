@@ -107,10 +107,72 @@ def merge_section(
     return result
 
 
-def submit_section(status_value: str, section: str, sections: Mapping[str, object]) -> str:
+SECTION_ORDER = ["hrver", "mgr", "it", "store", "fin", "hr", "ap"]
+STAGE_LABELS = {
+    "hrver": "Employee verification",
+    "mgr": "Reporting manager clearance",
+    "it": "IT clearance",
+    "store": "Store / asset clearance",
+    "fin": "Finance clearance",
+    "hr": "HR & Admin clearance",
+    "ap": "Final approval",
+}
+STATUS_FOR_STAGE = {
+    "hrver": "hr_verification",
+    "mgr": "manager_clearance",
+    "it": "departmental",
+    "store": "departmental",
+    "fin": "departmental",
+    "hr": "hr_clearance",
+    "ap": "final_approval",
+}
+DEFAULT_WORKFLOW = {
+    "groups": [
+        {"id": "g1", "label": "HR verification", "stages": ["hrver"]},
+        {"id": "g2", "label": "Manager clearance", "stages": ["mgr"]},
+        {"id": "g3", "label": "Departmental clearances", "stages": ["it", "store", "fin"]},
+        {"id": "g4", "label": "HR & Admin clearance", "stages": ["hr"]},
+        {"id": "g5", "label": "Final approval", "stages": ["ap"]},
+    ],
+    "disabled_stages": [],
+    "stage_roles": {
+        "hrver": "hr_admin",
+        "mgr": "department_head",
+        "it": "department_admin",
+        "store": "department_admin",
+        "fin": "department_admin",
+        "hr": "hr_admin",
+        "ap": "hr_admin",
+    },
+    "form_roles": [],
+}
+
+
+def next_stage_status(after_stage: str, disabled_stages=()) -> str:
+    disabled = set(disabled_stages or ())
+    start = SECTION_ORDER.index(after_stage) + 1
+    for stage in SECTION_ORDER[start:]:
+        if stage in {"it", "store", "fin"}:
+            if {"it", "store", "fin"} <= disabled:
+                continue
+            return "departmental"
+        if stage in disabled:
+            continue
+        return STATUS_FOR_STAGE[stage]
+    return "completed"
+
+
+def submit_section(
+    status_value: str,
+    section: str,
+    sections: Mapping[str, object],
+    disabled_stages=(),
+) -> str:
     expected_stage = SECTION_STAGE.get(section)
     if not expected_stage:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown clearance section.")
+    if section in set(disabled_stages or ()):
+        raise HTTPException(status.HTTP_409_CONFLICT, "This clearance stage is disabled in the workflow configuration.")
     if status_value != expected_stage:
         raise HTTPException(status.HTTP_409_CONFLICT, "This section is not the active workflow step.")
     section_data = sections.get(section)
@@ -147,21 +209,17 @@ def submit_section(status_value: str, section: str, sections: Mapping[str, objec
             and not section_data.get("asset_handover_to_employee")
         ):
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Name the employee receiving the assets.")
-    if section == "it" or section == "store" or section == "fin":
-        next_sections = ("it", "store", "fin")
+    if section in {"it", "store", "fin"}:
+        disabled = set(disabled_stages or ())
+        dept_sections = [item for item in ("it", "store", "fin") if item not in disabled]
         all_cleared = True
-        for required in next_sections:
+        for required in dept_sections:
             item = sections.get(required)
             if not isinstance(item, Mapping) or item.get("cleared") is not True:
                 all_cleared = False
                 break
-        return "hr_clearance" if all_cleared else "departmental"
-    return {
-        "hrver": "manager_clearance",
-        "mgr": "departmental",
-        "hr": "final_approval",
-        "ap": "completed",
-    }[section]
+        return next_stage_status("fin", disabled) if all_cleared else "departmental"
+    return next_stage_status(section, disabled_stages)
 
 
 def mark_section_submitted(sections: Mapping[str, object], section: str) -> dict[str, dict[str, object]]:
@@ -207,6 +265,10 @@ def apply_action(status_value: str, hold_status: str, action: str) -> tuple[str,
         if status_value in {"completed", "rejected", "cancelled"}:
             raise HTTPException(status.HTTP_409_CONFLICT, "This case is already closed.")
         return "rejected", ""
+    if action == "cancel":
+        if status_value in {"completed", "rejected", "cancelled"}:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This case is already closed.")
+        return "cancelled", ""
     if action == "approve":
         raise HTTPException(status.HTTP_409_CONFLICT, "Submit the active clearance section to advance the workflow.")
     raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unsupported workflow action.")

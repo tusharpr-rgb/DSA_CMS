@@ -19,20 +19,36 @@ class Actor:
     department_code: str
     permissions: frozenset[str]
     name: str
+    role_key: str = ""
+    exit_access: bool = False
+
+    @property
+    def is_exit_admin(self) -> bool:
+        if self.is_platform_admin:
+            return True
+        department = self.department_code.upper()
+        return department in {"HRA", "DSA"} and self.role_key in {"department_head", "department_admin", "super_admin", "director"}
 
     @property
     def is_platform_admin(self) -> bool:
-        return "platform.manage" in self.permissions
+        if "platform.manage" in self.permissions:
+            return True
+        # DSA department head/admin (DSA Super Admin) has full Exit Process control.
+        return self.department_code.upper() == "DSA" and self.role_key in {"department_head", "department_admin", "super_admin", "director"}
 
     def can(self, action: str) -> bool:
-        if self.is_platform_admin:
+        if self.is_platform_admin or self.exit_access:
             return True
-        if self.department_code.upper() != "HRA":
-            return False
-        return any(
-            permission in self.permissions
-            for permission in (f"hr.tasks.{action}", f"department.tasks.{action}")
-        )
+        department = self.department_code.upper()
+        # Every active HR & Administration user can use Exit Process, as in Docket.
+        if department == "HRA":
+            return True
+        if department == "DSA":
+            return any(
+                permission in self.permissions
+                for permission in (f"hr.tasks.{action}", f"department.tasks.{action}")
+            )
+        return False
 
 
 def decode_actor(token: str) -> Actor:
@@ -53,15 +69,17 @@ def decode_actor(token: str) -> Actor:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "The DSA session is invalid.")
     user_id = claims.get("sub")
     organization_id = claims.get("organizationId")
-    department_code = claims.get("departmentCode")
-    if not all(isinstance(item, str) and item for item in (user_id, organization_id, department_code)):
+    department_code = claims.get("departmentCode") or ""
+    if not all(isinstance(item, str) and item for item in (user_id, organization_id)):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "The DSA session is invalid.")
     return Actor(
         user_id=user_id,
         organization_id=organization_id,
-        department_code=department_code,
+        department_code=str(department_code),
         permissions=frozenset(permissions),
         name=str(claims.get("name", "DSA user"))[:160],
+        role_key=str(claims.get("roleKey", "")),
+        exit_access=bool(claims.get("exitAccess", False)),
     )
 
 

@@ -3,7 +3,8 @@ import { jwtVerify, SignJWT } from "jose";
 
 export const SESSION_COOKIE = "msi_cmas_session";
 export const SESSION_MAX_AGE_SECONDS = 120 * 24 * 60 * 60;
-export type Session = { userId: string; organizationId: string; departmentId: string; departmentCode: string; roleKey: string; name: string; email: string; permissions: string[]; rememberMe?: boolean };
+export type Session = { userId: string; organizationId: string; departmentId: string; departmentCode: string; roleKey: string; name: string; email: string; permissions: string[]; rememberMe?: boolean; impersonatorId?: string; impersonatorName?: string };
+export const ADMIN_SESSION_COOKIE = "msi_cmas_admin_session";
 export type MfaPending = Omit<Session, "departmentId" | "departmentCode"> & { departmentId: string; departmentCode: string };
 export const MFA_PENDING_COOKIE = "msi_cmas_mfa_pending";
 
@@ -17,9 +18,7 @@ export async function createSession(session: Session) {
   return new SignJWT({ ...session, rememberMe: true }).setProtectedHeader({ alg: "HS256" }).setSubject(session.userId).setIssuedAt().setExpirationTime("120d").sign(secret());
 }
 
-export async function readSession(): Promise<Session | null> {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!token) return null;
+export async function verifySessionToken(token: string): Promise<Session | null> {
   try {
     const { payload } = await jwtVerify(token, secret(), { algorithms: ["HS256"] });
     if (typeof payload.sub !== "string" || typeof payload.organizationId !== "string" || typeof payload.roleKey !== "string") return null;
@@ -33,10 +32,18 @@ export async function readSession(): Promise<Session | null> {
       email: typeof payload.email === "string" ? payload.email : "",
       permissions: Array.isArray(payload.permissions) ? payload.permissions.filter((item): item is string => typeof item === "string") : [],
       rememberMe: payload.rememberMe === true,
+      impersonatorId: typeof payload.impersonatorId === "string" ? payload.impersonatorId : undefined,
+      impersonatorName: typeof payload.impersonatorName === "string" ? payload.impersonatorName : undefined,
     };
   } catch {
     return null;
   }
+}
+
+export async function readSession(): Promise<Session | null> {
+  const token = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!token) return null;
+  return verifySessionToken(token);
 }
 
 export async function createMfaPending(pending: MfaPending) {

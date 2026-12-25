@@ -1,0 +1,7 @@
+.env*
+.git
+.next
+node_modules
+uploads
+**/__pycache__/
+*.py[cod]

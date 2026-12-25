@@ -83,6 +83,17 @@ create unique index if not exists user_roles_department_unique_idx
 create unique index if not exists user_roles_global_unique_idx
   on user_roles(user_id, organization_id, role_id) where department_id is null;
 
+create table if not exists user_exit_process_access (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id) on delete cascade,
+  user_id uuid not null references users(id) on delete cascade,
+  department_id uuid not null references departments(id) on delete cascade,
+  granted_by uuid references users(id) on delete set null,
+  membership_created_by_grant boolean not null default false,
+  created_at timestamptz not null default now(),
+  unique (organization_id, user_id)
+);
+
 alter table user_roles add column if not exists id uuid default gen_random_uuid();
 do $$
 declare pk_name text;
@@ -236,3 +247,90 @@ end;
 $$;
 drop trigger if exists audit_events_immutable on audit_events;
 create trigger audit_events_immutable before update or delete on audit_events for each row execute function reject_audit_event_change();
+
+-- Automation request options + Gemini workflow diagram (added for DSA request workflow)
+alter table department_requests add column if not exists automation_options jsonb not null default '{}'::jsonb;
+alter table department_requests add column if not exists diagram jsonb;
+alter table department_requests add column if not exists diagram_source text not null default '';
+alter table department_requests add column if not exists diagram_generated_at timestamptz;
+
+-- Per-department workspace navigation (tabs, order, visibility) controlled by department admin / DSA
+create table if not exists department_navigation (
+  organization_id uuid not null references organizations(id) on delete cascade,
+  department_code text not null,
+  tabs jsonb not null default '[]'::json,
+  updated_by uuid references users(id) on delete set null,
+  updated_at timestamptz not null default now(),
+  primary key (organization_id, department_code)
+);
+
+-- Central workflow definitions, versioning, execution engine and logs
+create table if not exists workflow_definitions (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id) on delete cascade,
+  name text not null,
+  description text not null default '',
+  module text not null default 'general',
+  department_code text not null default '',
+  status text not null default 'draft' check (status in ('draft','published','archived')),
+  is_active boolean not null default false,
+  definition jsonb not null default '{"nodes":[],"edges":[]}'::jsonb,
+  active_version_id uuid,
+  published_at timestamptz,
+  published_by uuid references users(id) on delete set null,
+  published_by_name text not null default '',
+  created_by uuid references users(id) on delete set null,
+  updated_by uuid references users(id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists workflow_definitions_org_idx on workflow_definitions(organization_id, module, department_code);
+
+create table if not exists workflow_versions (
+  id uuid primary key default gen_random_uuid(),
+  workflow_id uuid not null references workflow_definitions(id) on delete cascade,
+  organization_id uuid not null references organizations(id) on delete cascade,
+  version integer not null,
+  definition jsonb not null,
+  change_note text not null default '',
+  published_by uuid references users(id) on delete set null,
+  published_by_name text not null default '',
+  created_at timestamptz not null default now(),
+  unique (workflow_id, version)
+);
+
+create table if not exists workflow_executions (
+  id uuid primary key default gen_random_uuid(),
+  organization_id uuid not null references organizations(id) on delete cascade,
+  workflow_id uuid not null references workflow_definitions(id) on delete cascade,
+  version_id uuid references workflow_versions(id) on delete set null,
+  version_number integer,
+  workflow_name text not null default '',
+  module text not null default 'general',
+  department_code text not null default '',
+  mode text not null default 'test' check (mode in ('test','live')),
+  status text not null default 'running' check (status in ('running','waiting','completed','failed','cancelled')),
+  triggered_by uuid references users(id) on delete set null,
+  triggered_by_name text not null default '',
+  context jsonb not null default '{}'::jsonb,
+  node_states jsonb not null default '{}'::jsonb,
+  pending_node_id text not null default '',
+  pending_node_label text not null default '',
+  pending_owner text not null default '',
+  error text not null default '',
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists workflow_executions_workflow_idx on workflow_executions(workflow_id, started_at desc);
+
+create table if not exists workflow_execution_logs (
+  id bigserial primary key,
+  execution_id uuid not null references workflow_executions(id) on delete cascade,
+  workflow_id uuid not null references workflow_definitions(id) on delete cascade,
+  node_id text not null default '',
+  level text not null default 'info' check (level in ('info','success','warning','error')),
+  message text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists workflow_execution_logs_execution_idx on workflow_execution_logs(execution_id, created_at);

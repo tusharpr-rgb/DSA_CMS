@@ -23,7 +23,12 @@ export async function POST(request: NextRequest) {
     const email = rawEmail.trim().toLowerCase();
     if (!isCompanyEmailAllowed(email)) return NextResponse.json({ error: companyEmailHint }, { status: 400 });
     const { rows: [user] } = await database().query(
-      `select u.id,u.name,u.email,u.password_hash,r.role_key,r.permissions,ur.organization_id,d.id as department_id,d.code as department_code
+      `select u.id,u.name,u.email,u.password_hash,r.role_key,
+              r.permissions || case when d.code='HRA' and exists (
+                select 1 from user_exit_process_access e
+                where e.organization_id=ur.organization_id and e.user_id=u.id and e.department_id=d.id
+              ) then array['hr.tasks.read','hr.tasks.update']::text[] else array[]::text[] end as permissions,
+              ur.organization_id,d.id as department_id,d.code as department_code
        from users u
        join user_roles ur on ur.user_id=u.id
        join organizations o on o.id=ur.organization_id

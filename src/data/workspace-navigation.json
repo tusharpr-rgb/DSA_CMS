@@ -1,31 +1,393 @@
 [
-  {"id":"hra-dashboard","departmentCode":"HRA","label":"Dashboard","icon":"LayoutDashboard","kind":"main","target":"overview","description":"HR & Administration dashboard"},
-  {"id":"hra-task-management","departmentCode":"HRA","label":"Task Management","icon":"ListTodo","kind":"main","target":"work","description":"Department work queue and operational overview"},
-  {"id":"hra-task-all-tasks","departmentCode":"HRA","label":"All Tasks","icon":"ListTodo","kind":"secondary","parentId":"hra-task-management","target":"work","description":"All tasks in the HR queue"},
-  {"id":"hra-task-due-soon","departmentCode":"HRA","label":"Due Soon","icon":"CalendarDays","kind":"secondary","parentId":"hra-task-management","target":"work","description":"Tasks due soon"},
-  {"id":"hra-task-needs-review","departmentCode":"HRA","label":"Needs Review","icon":"ShieldCheck","kind":"secondary","parentId":"hra-task-management","target":"work","description":"Tasks waiting for review"},
-  {"id":"hra-task-overdue","departmentCode":"HRA","label":"Overdue","icon":"Activity","kind":"secondary","parentId":"hra-task-management","target":"work","description":"Overdue HR tasks"},
-  {"id":"hra-task-completed","departmentCode":"HRA","label":"Completed","icon":"ClipboardCheck","kind":"secondary","parentId":"hra-task-management","target":"work","description":"Completed HR tasks"},
-  {"id":"hra-exit-process","departmentCode":"HRA","label":"Exit Process","icon":"LogOut","kind":"main","target":"exit","description":"Employee separation and clearance workspace"},
-  {"id":"hra-exit-exit-cases","departmentCode":"HRA","label":"Exit Cases","icon":"FolderKanban","kind":"secondary","parentId":"hra-exit-process","target":"exit","description":"Employee exit cases"},
-  {"id":"hra-exit-clearance-workflow","departmentCode":"HRA","label":"Clearance Workflow","icon":"Workflow","kind":"secondary","parentId":"hra-exit-process","target":"custom","description":"Exit clearance workflow"},
-  {"id":"hra-exit-exit-history","departmentCode":"HRA","label":"Exit History","icon":"FileText","kind":"secondary","parentId":"hra-exit-process","target":"custom","description":"Completed employee exit history"},
-  {"id":"fin-dashboard","departmentCode":"FIN","label":"Dashboard","icon":"LayoutDashboard","kind":"main","target":"overview","description":"Finance dashboard"},
-  {"id":"fin-workspace","departmentCode":"FIN","label":"Department workspace","icon":"BriefcaseBusiness","kind":"main","target":"work","description":"Finance department workspace"},
-  {"id":"eng-dashboard","departmentCode":"ENG","label":"Dashboard","icon":"LayoutDashboard","kind":"main","target":"overview","description":"Engineering dashboard"},
-  {"id":"eng-workspace","departmentCode":"ENG","label":"Department workspace","icon":"BriefcaseBusiness","kind":"main","target":"work","description":"Engineering department workspace"},
-  {"id":"prj-dashboard","departmentCode":"PRJ","label":"Dashboard","icon":"LayoutDashboard","kind":"main","target":"overview","description":"Projects dashboard"},
-  {"id":"prj-workspace","departmentCode":"PRJ","label":"Department workspace","icon":"BriefcaseBusiness","kind":"main","target":"work","description":"Projects department workspace"},
-  {"id":"scm-dashboard","departmentCode":"SCM","label":"Dashboard","icon":"LayoutDashboard","kind":"main","target":"overview","description":"Supply Chain dashboard"},
-  {"id":"scm-workspace","departmentCode":"SCM","label":"Department workspace","icon":"BriefcaseBusiness","kind":"main","target":"work","description":"Supply Chain department workspace"},
-  {"id":"bdc-dashboard","departmentCode":"BDC","label":"Dashboard","icon":"LayoutDashboard","kind":"main","target":"overview","description":"Business Development dashboard"},
-  {"id":"bdc-workspace","departmentCode":"BDC","label":"Department workspace","icon":"BriefcaseBusiness","kind":"main","target":"work","description":"Business Development workspace"},
-  {"id":"pmo-dashboard","departmentCode":"PMO","label":"Dashboard","icon":"LayoutDashboard","kind":"main","target":"overview","description":"PMO dashboard"},
-  {"id":"pmo-workspace","departmentCode":"PMO","label":"Department workspace","icon":"BriefcaseBusiness","kind":"main","target":"work","description":"PMO workspace"},
-  {"id":"dsa-dashboard","departmentCode":"DSA","label":"Dashboard","icon":"LayoutDashboard","kind":"main","target":"overview","description":"DSA dashboard"},
-  {"id":"dsa-workspace","departmentCode":"DSA","label":"Department workspace","icon":"BriefcaseBusiness","kind":"main","target":"work","description":"DSA workspace"},
-  {"id":"leg-dashboard","departmentCode":"LEG","label":"Dashboard","icon":"LayoutDashboard","kind":"main","target":"overview","description":"Legal dashboard"},
-  {"id":"leg-workspace","departmentCode":"LEG","label":"Department workspace","icon":"BriefcaseBusiness","kind":"main","target":"work","description":"Legal workspace"},
-  {"id":"svc-dashboard","departmentCode":"SVC","label":"Dashboard","icon":"LayoutDashboard","kind":"main","target":"overview","description":"Service dashboard"},
-  {"id":"svc-workspace","departmentCode":"SVC","label":"Department workspace","icon":"BriefcaseBusiness","kind":"main","target":"work","description":"Service workspace"}
+  {
+    "id": "hra-dashboard",
+    "departmentCode": "HRA",
+    "label": "Dashboard",
+    "icon": "LayoutDashboard",
+    "kind": "main",
+    "target": "overview",
+    "description": "HR & Administration dashboard"
+  },
+  {
+    "id": "hra-task-management",
+    "departmentCode": "HRA",
+    "label": "Task Management",
+    "icon": "ListTodo",
+    "kind": "main",
+    "target": "work",
+    "description": "Department work queue and operational overview"
+  },
+  {
+    "id": "hra-task-all-tasks",
+    "departmentCode": "HRA",
+    "label": "All Tasks",
+    "icon": "ListTodo",
+    "kind": "secondary",
+    "parentId": "hra-task-management",
+    "target": "work",
+    "description": "All tasks in the HR queue"
+  },
+  {
+    "id": "hra-task-due-soon",
+    "departmentCode": "HRA",
+    "label": "Due Soon",
+    "icon": "CalendarDays",
+    "kind": "secondary",
+    "parentId": "hra-task-management",
+    "target": "work",
+    "description": "Tasks due soon"
+  },
+  {
+    "id": "hra-task-needs-review",
+    "departmentCode": "HRA",
+    "label": "Needs Review",
+    "icon": "ShieldCheck",
+    "kind": "secondary",
+    "parentId": "hra-task-management",
+    "target": "work",
+    "description": "Tasks waiting for review"
+  },
+  {
+    "id": "hra-task-overdue",
+    "departmentCode": "HRA",
+    "label": "Overdue",
+    "icon": "Activity",
+    "kind": "secondary",
+    "parentId": "hra-task-management",
+    "target": "work",
+    "description": "Overdue HR tasks"
+  },
+  {
+    "id": "hra-task-completed",
+    "departmentCode": "HRA",
+    "label": "Completed",
+    "icon": "ClipboardCheck",
+    "kind": "secondary",
+    "parentId": "hra-task-management",
+    "target": "work",
+    "description": "Completed HR tasks"
+  },
+  {
+    "id": "hra-exit-process",
+    "departmentCode": "HRA",
+    "label": "Exit Process",
+    "icon": "LogOut",
+    "kind": "main",
+    "target": "exit",
+    "description": "Employee separation and clearance workspace"
+  },
+  {
+    "id": "hra-exit-exit-cases",
+    "departmentCode": "HRA",
+    "label": "Exit Cases",
+    "icon": "FolderKanban",
+    "kind": "secondary",
+    "parentId": "hra-exit-process",
+    "target": "exit",
+    "exitView": "cases",
+    "description": "Employee exit cases"
+  },
+  {
+    "id": "hra-exit-exit-history",
+    "departmentCode": "HRA",
+    "label": "Exit History",
+    "icon": "FileText",
+    "kind": "secondary",
+    "parentId": "hra-exit-process",
+    "target": "exit",
+    "exitView": "history",
+    "description": "Completed employee exit history"
+  },
+  {
+    "id": "hra-exit-invitations",
+    "departmentCode": "HRA",
+    "label": "Exit Invitations",
+    "icon": "Users",
+    "kind": "secondary",
+    "parentId": "hra-exit-process",
+    "target": "exit",
+    "exitView": "invitations",
+    "description": "One-time exit form invitations"
+  },
+  {
+    "id": "hra-exit-report",
+    "departmentCode": "HRA",
+    "label": "Exit Report",
+    "icon": "FileText",
+    "kind": "secondary",
+    "parentId": "hra-exit-process",
+    "target": "exit",
+    "exitView": "report",
+    "description": "Exit summary report and CSV download"
+  },
+  {
+    "id": "hra-exit-email",
+    "departmentCode": "HRA",
+    "label": "Email",
+    "icon": "Mail",
+    "kind": "secondary",
+    "parentId": "hra-exit-process",
+    "target": "exit",
+    "exitView": "email",
+    "description": "Email templates, delivery log and SMTP setup"
+  },
+  {
+    "id": "fin-dashboard",
+    "departmentCode": "FIN",
+    "label": "Dashboard",
+    "icon": "LayoutDashboard",
+    "kind": "main",
+    "target": "overview",
+    "description": "Finance dashboard"
+  },
+  {
+    "id": "fin-workspace",
+    "departmentCode": "FIN",
+    "label": "Department workspace",
+    "icon": "BriefcaseBusiness",
+    "kind": "main",
+    "target": "work",
+    "description": "Finance department workspace"
+  },
+  {
+    "id": "eng-dashboard",
+    "departmentCode": "ENG",
+    "label": "Dashboard",
+    "icon": "LayoutDashboard",
+    "kind": "main",
+    "target": "overview",
+    "description": "Engineering dashboard"
+  },
+  {
+    "id": "eng-workspace",
+    "departmentCode": "ENG",
+    "label": "Department workspace",
+    "icon": "BriefcaseBusiness",
+    "kind": "main",
+    "target": "work",
+    "description": "Engineering department workspace"
+  },
+  {
+    "id": "prj-dashboard",
+    "departmentCode": "PRJ",
+    "label": "Dashboard",
+    "icon": "LayoutDashboard",
+    "kind": "main",
+    "target": "overview",
+    "description": "Projects dashboard"
+  },
+  {
+    "id": "prj-workspace",
+    "departmentCode": "PRJ",
+    "label": "Department workspace",
+    "icon": "BriefcaseBusiness",
+    "kind": "main",
+    "target": "work",
+    "description": "Projects department workspace"
+  },
+  {
+    "id": "scm-dashboard",
+    "departmentCode": "SCM",
+    "label": "Dashboard",
+    "icon": "LayoutDashboard",
+    "kind": "main",
+    "target": "overview",
+    "description": "Supply Chain dashboard"
+  },
+  {
+    "id": "scm-workspace",
+    "departmentCode": "SCM",
+    "label": "Department workspace",
+    "icon": "BriefcaseBusiness",
+    "kind": "main",
+    "target": "work",
+    "description": "Supply Chain department workspace"
+  },
+  {
+    "id": "bdc-dashboard",
+    "departmentCode": "BDC",
+    "label": "Dashboard",
+    "icon": "LayoutDashboard",
+    "kind": "main",
+    "target": "overview",
+    "description": "Business Development dashboard"
+  },
+  {
+    "id": "bdc-workspace",
+    "departmentCode": "BDC",
+    "label": "Department workspace",
+    "icon": "BriefcaseBusiness",
+    "kind": "main",
+    "target": "work",
+    "description": "Business Development workspace"
+  },
+  {
+    "id": "pmo-dashboard",
+    "departmentCode": "PMO",
+    "label": "Dashboard",
+    "icon": "LayoutDashboard",
+    "kind": "main",
+    "target": "overview",
+    "description": "PMO dashboard"
+  },
+  {
+    "id": "pmo-workspace",
+    "departmentCode": "PMO",
+    "label": "Department workspace",
+    "icon": "BriefcaseBusiness",
+    "kind": "main",
+    "target": "work",
+    "description": "PMO workspace"
+  },
+  {
+    "id": "dsa-dashboard",
+    "departmentCode": "DSA",
+    "label": "Dashboard",
+    "icon": "LayoutDashboard",
+    "kind": "main",
+    "target": "overview",
+    "description": "DSA dashboard"
+  },
+  {
+    "id": "dsa-workspace",
+    "departmentCode": "DSA",
+    "label": "Department workspace",
+    "icon": "BriefcaseBusiness",
+    "kind": "main",
+    "target": "work",
+    "description": "DSA workspace"
+  },
+  {
+    "id": "dsa-exit-process",
+    "departmentCode": "DSA",
+    "label": "Exit Process",
+    "icon": "LogOut",
+    "kind": "main",
+    "target": "exit",
+    "description": "Employee separation and clearance workspace"
+  },
+  {
+    "id": "dsa-exit-exit-cases",
+    "departmentCode": "DSA",
+    "label": "Exit Cases",
+    "icon": "FolderKanban",
+    "kind": "secondary",
+    "parentId": "dsa-exit-process",
+    "target": "exit",
+    "exitView": "cases",
+    "description": "Employee exit cases"
+  },
+  {
+    "id": "dsa-exit-clearance-workflow",
+    "departmentCode": "DSA",
+    "label": "Clearance Workflow",
+    "icon": "Workflow",
+    "kind": "secondary",
+    "parentId": "dsa-exit-process",
+    "target": "exit",
+    "exitView": "workflow",
+    "description": "Exit clearance workflow"
+  },
+  {
+    "id": "dsa-exit-exit-history",
+    "departmentCode": "DSA",
+    "label": "Exit History",
+    "icon": "History",
+    "kind": "secondary",
+    "parentId": "dsa-exit-process",
+    "target": "exit",
+    "exitView": "history",
+    "description": "Completed employee exit history"
+  },
+  {
+    "id": "dsa-exit-invitations",
+    "departmentCode": "DSA",
+    "label": "Exit Invitations",
+    "icon": "Users",
+    "kind": "secondary",
+    "parentId": "dsa-exit-process",
+    "target": "exit",
+    "exitView": "invitations",
+    "description": "One-time exit form invitations"
+  },
+  {
+    "id": "dsa-exit-report",
+    "departmentCode": "DSA",
+    "label": "Exit Report",
+    "icon": "FileText",
+    "kind": "secondary",
+    "parentId": "dsa-exit-process",
+    "target": "exit",
+    "exitView": "report",
+    "description": "Exit summary report and CSV download"
+  },
+  {
+    "id": "dsa-exit-email-templates",
+    "departmentCode": "DSA",
+    "label": "Email Templates",
+    "icon": "Mail",
+    "kind": "secondary",
+    "parentId": "dsa-exit-process",
+    "target": "exit",
+    "exitView": "templates",
+    "description": "Exit notification email templates"
+  },
+  {
+    "id": "dsa-exit-email-delivery",
+    "departmentCode": "DSA",
+    "label": "Email Delivery",
+    "icon": "Send",
+    "kind": "secondary",
+    "parentId": "dsa-exit-process",
+    "target": "exit",
+    "exitView": "deliveries",
+    "description": "Exit email delivery history"
+  },
+  {
+    "id": "dsa-exit-control",
+    "departmentCode": "DSA",
+    "label": "Workflow Control",
+    "icon": "Settings2",
+    "kind": "secondary",
+    "parentId": "dsa-exit-process",
+    "target": "exit",
+    "exitView": "control",
+    "description": "Super Admin workflow configuration"
+  },
+  {
+    "id": "leg-dashboard",
+    "departmentCode": "LEG",
+    "label": "Dashboard",
+    "icon": "LayoutDashboard",
+    "kind": "main",
+    "target": "overview",
+    "description": "Legal dashboard"
+  },
+  {
+    "id": "leg-workspace",
+    "departmentCode": "LEG",
+    "label": "Department workspace",
+    "icon": "BriefcaseBusiness",
+    "kind": "main",
+    "target": "work",
+    "description": "Legal workspace"
+  },
+  {
+    "id": "svc-dashboard",
+    "departmentCode": "SVC",
+    "label": "Dashboard",
+    "icon": "LayoutDashboard",
+    "kind": "main",
+    "target": "overview",
+    "description": "Service dashboard"
+  },
+  {
+    "id": "svc-workspace",
+    "departmentCode": "SVC",
+    "label": "Department workspace",
+    "icon": "BriefcaseBusiness",
+    "kind": "main",
+    "target": "work",
+    "description": "Service workspace"
+  }
 ]

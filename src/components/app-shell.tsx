@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Bell, BriefcaseBusiness, Building2, CalendarDays, ChevronDown, ChevronRight, CircleHelp, ClipboardCheck, FileText, FolderKanban, GitBranch, Home, LayoutDashboard, ListTodo, LogOut, Menu, Pin, Plus, Search, Settings2, ShieldCheck, UserCog, Users, Workflow, X } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Activity, Bell, BriefcaseBusiness, Building2, CalendarDays, ChevronDown, ChevronRight, CircleHelp, ClipboardCheck, FileText, FolderKanban, GitBranch, History, Home, LayoutDashboard, ListTodo, LogOut, Mail, Menu, Pin, Plus, Search, Send, Settings2, ShieldCheck, UserCog, Users, Workflow, X } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { departmentModules } from "@/modules/departments";
 import type { DepartmentModule } from "@/modules/departments/types";
@@ -13,9 +14,9 @@ import { ProfilePage } from "@/components/profile-page";
 import { PageTransitionLoader } from "@/components/common/page-transition-loader";
 import { ExitProcessWorkspace } from "@/components/exit-process-workspace";
 import { useSystemTheme } from "@/lib/use-system-theme";
-import { normalizeWorkspaceTabs, readWorkspaceTabs, workspaceNavigationStorageKey, type WorkspaceTab } from "@/lib/workspace-navigation";
+import { defaultWorkspaceTabs, filterWorkspaceTabsForRole, visibleWorkspaceTabs, workspacePath, type ExitView, type WorkspaceTab } from "@/lib/workspace-navigation";
 
-type View = "overview" | "work" | "exit" | "requests" | "people" | "platform" | "profile" | "custom";
+type View = "overview" | "work" | "exit" | "requests" | "workflow" | "people" | "platform" | "profile" | "custom";
 type Department = DepartmentModule & { module_status?: string };
 type User = { id: string; name: string; email: string; role: string; permissions: string[] };
 
@@ -28,15 +29,15 @@ const statusMap: Record<string, WorkItem["status"]> = {
   cancelled: "On hold",
 };
 
-export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = false }: { user: User; initialDepartmentCode?: string; assignedOnly?: boolean }) {
+export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = false, initialTab = null, activeTabId = "", reservedView = null, navigationTabs = [] }: { user: User; initialDepartmentCode?: string; assignedOnly?: boolean; initialTab?: WorkspaceTab | null; activeTabId?: string; reservedView?: "requests" | "people" | "profile" | "platform" | null; navigationTabs?: WorkspaceTab[] }) {
+  const router = useRouter();
   const isAdmin = user.permissions.includes("platform.manage");
-  const canAccessExit = isAdmin || (
-    initialDepartmentCode.toUpperCase() === "HRA" &&
-    (user.permissions.includes("hr.tasks.read") || user.permissions.includes("department.tasks.read"))
-  );
+  const initialDepartment = initialDepartmentCode.toUpperCase();
   const theme = useSystemTheme();
   const [view, setView] = useState<View>("overview");
-  const [department, setDepartment] = useState<Department>(departmentModules.find((x) => x.code === initialDepartmentCode) || departmentModules.find((x) => x.code === "HRA")!);
+  const [exitView, setExitView] = useState<ExitView>("cases");
+  const [department, setDepartment] = useState<Department>(departmentModules.find((x) => x.code === initialDepartment) || departmentModules.find((x) => x.code === "HRA")!);
+  const canAccessExit = department.code === "HRA" || (isAdmin && department.code === "DSA");
   const [departments, setDepartments] = useState<Department[]>(departmentModules);
   const [tasks, setTasks] = useState<WorkItem[]>([]);
   const [requests, setRequests] = useState<any[]>([]);
@@ -48,7 +49,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
   const [filter, setFilter] = useState("All work");
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTab[]>([]);
+  const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTab[]>(navigationTabs);
   const [customTab, setCustomTab] = useState<WorkspaceTab | null>(null);
   const [hoveredWorkspaceId, setHoveredWorkspaceId] = useState<string | null>(null);
   const [workspaceFlyoutPosition, setWorkspaceFlyoutPosition] = useState({ left: 84, top: 100 });
@@ -71,14 +72,47 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
   }, [pinReady, pinMode]);
 
   useEffect(() => {
-    const allSaved = readWorkspaceTabs();
-    const saved = allSaved.filter((item) => item.departmentCode === department.code);
-    const normalized = normalizeWorkspaceTabs(saved, department.code, department.name);
-    setWorkspaceTabs(normalized);
-    if (saved.length && JSON.stringify(saved) !== JSON.stringify(normalized)) {
-      localStorage.setItem(workspaceNavigationStorageKey, JSON.stringify([...allSaved.filter((item) => item.departmentCode !== department.code), ...normalized]));
+    if (!isAdmin && (exitView === "workflow" || exitView === "control")) setExitView("cases");
+  }, [isAdmin, exitView]);
+
+  useEffect(() => {
+    const code = initialDepartmentCode.toUpperCase();
+    setDepartment((current) => {
+      const next = departments.find((item) => item.code === code) || departmentModules.find((item) => item.code === code);
+      return next && next.code !== current.code ? next : current;
+    });
+  }, [initialDepartmentCode, departments]);
+
+  useEffect(() => {
+    if (reservedView) {
+      setView(reservedView);
+      setCustomTab(null);
+      return;
     }
-  }, [department.code, department.name]);
+    if (!initialTab) return;
+    setCustomTab(initialTab.target === "custom" ? initialTab : null);
+    if (initialTab.target === "exit" && initialTab.exitView) setExitView(initialTab.exitView);
+    if (initialTab.target === "work") {
+      const filters: Record<string, string> = { "All Tasks": "All work", "Due Soon": "Due soon", "Needs Review": "Needs review", Overdue: "Overdue", Completed: "Completed" };
+      setFilter(filters[initialTab.label] || "All work");
+    }
+    setView(initialTab.target);
+  }, [initialTab, reservedView]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const hideAdminTabs = (tabs: WorkspaceTab[]) => isAdmin ? tabs : tabs.filter((tab) => tab.exitView !== "workflow" && tab.exitView !== "control");
+    const seeded = hideAdminTabs(visibleWorkspaceTabs(navigationTabs.length ? navigationTabs : defaultWorkspaceTabs(department.code, department.name), user.role, department.code, { isPlatformAdmin: isAdmin }));
+    setWorkspaceTabs(seeded);
+    fetch(`/api/workspace-navigation?department=${encodeURIComponent(department.code)}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok || cancelled) return;
+        const tabs = await response.json() as WorkspaceTab[];
+        if (!cancelled && Array.isArray(tabs) && tabs.length) setWorkspaceTabs(hideAdminTabs(tabs));
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [department.code, department.name, isAdmin, navigationTabs, user.role]);
 
   useEffect(() => {
     void fetch("/api/platform/departments")
@@ -172,8 +206,8 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
     ...(isAdmin ? [{ key: "platform" as View, label: "Platform setup", icon: Settings2 }] : []),
   ];
 
-  const visibleWorkspaceTabs = workspaceTabs.filter((tab) => tab.target !== "exit" || canAccessExit);
-  const workspaceMainTabs = visibleWorkspaceTabs.filter((tab) => tab.kind === "main");
+  const allowedWorkspaceTabs = filterWorkspaceTabsForRole(workspaceTabs, user.role).filter((tab) => tab.target !== "exit" || canAccessExit);
+  const workspaceMainTabs = allowedWorkspaceTabs.filter((tab) => tab.kind === "main");
   const workspaceIcons: Record<string, LucideIcon> = {
     LayoutDashboard,
     ListTodo,
@@ -181,6 +215,9 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
     LogOut,
     BriefcaseBusiness,
     FileText,
+    History,
+    Mail,
+    Send,
     ClipboardCheck,
     CalendarDays,
     FolderKanban,
@@ -217,16 +254,13 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
     if (tab.target === "exit" && !canAccessExit) return;
     setMobile(false);
     setHoveredWorkspaceId(null);
-    if (tab.target === "custom") {
-      setCustomTab(tab);
-      setView("custom");
-    } else {
-      if (tab.target === "work") {
-        const filters: Record<string, string> = { "All Tasks": "All work", "Due Soon": "Due soon", "Needs Review": "Needs review", Overdue: "Overdue", Completed: "Completed" };
-        if (filters[tab.label]) setFilter(filters[tab.label]);
-      }
-      setView(tab.target);
-    }
+    router.push(workspacePath(department.code, tab.id));
+  }
+
+  function openReserved(key: "requests" | "people" | "profile" | "platform") {
+    setMobile(false);
+    setHoveredWorkspaceId(null);
+    router.push(workspacePath(department.code, key));
   }
 
   const canCreate = isAdmin || user.permissions.includes("department.tasks.create") || user.permissions.includes("hr.tasks.create");
@@ -240,7 +274,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
         title={tab.description}
         onClick={() => openWorkspaceTab(tab)}
         className={`flex h-9 w-full items-center gap-2 rounded-md px-2 text-left text-[10px] ${
-          view === tab.target && (tab.target !== "custom" || customTab?.id === tab.id) && (tab.target !== "work" || filter === (tab.label === "All Tasks" ? "All work" : tab.label))
+          activeTabId === tab.id
             ? "bg-rose-50 font-semibold text-[#c41a22]"
             : "text-slate-600 hover:bg-slate-50"
         }`}
@@ -283,7 +317,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
         <nav className={`min-h-0 flex-1 overflow-y-auto ${collapsed ? "px-2" : "px-3"} pt-5`}>
           {!collapsed && <div className="px-2 pb-2 text-[10px] font-semibold uppercase tracking-[.14em] text-slate-400">{isAdmin ? "Company Platform" : `${department.name}`}</div>}
           {workspaceMainTabs.map((mainTab) => {
-            const secondaryTabs = workspaceTabs.filter((tab) => tab.kind === "secondary" && tab.parentId === mainTab.id);
+            const secondaryTabs = allowedWorkspaceTabs.filter((tab) => tab.kind === "secondary" && tab.parentId === mainTab.id);
             const Icon = workspaceIcons[mainTab.icon || ""] || LayoutDashboard;
             const menuOpen = hoveredWorkspaceId === mainTab.id;
             return (
@@ -297,8 +331,6 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
                 <button
                   onClick={() => {
                     if (window.innerWidth < 1024 && secondaryTabs.length) {
-                      setView(mainTab.target);
-                      setCustomTab(null);
                       setHoveredWorkspaceId(menuOpen ? null : mainTab.id);
                     } else openWorkspaceTab(mainTab);
                   }}
@@ -306,7 +338,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
                   aria-haspopup={secondaryTabs.length ? "menu" : undefined}
                   aria-expanded={secondaryTabs.length ? menuOpen : undefined}
                   className={`flex h-10 w-full items-center gap-3 text-left text-xs ${collapsed ? "justify-center px-0" : "px-3"} ${
-                    view === mainTab.target ? "bg-rose-50 font-semibold text-[#c41a22]" : "text-slate-600 hover:bg-slate-50"
+                    activeTabId === mainTab.id || secondaryTabs.some((tab) => tab.id === activeTabId) ? "bg-rose-50 font-semibold text-[#c41a22]" : "text-slate-600 hover:bg-slate-50"
                   }`}
                 >
                   <Icon size={16} />
@@ -340,14 +372,10 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
           {nav.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
-              onClick={() => {
-                setView(key);
-                setCustomTab(null);
-                setMobile(false);
-              }}
+              onClick={() => { if (key === "requests" || key === "people" || key === "platform") openReserved(key); }}
               title={collapsed ? label : undefined}
               className={`mb-1 flex h-10 w-full items-center gap-3 text-left text-xs ${collapsed ? "justify-center px-0" : "px-3"} ${
-                view === key ? "bg-slate-100 font-semibold text-slate-900" : "text-slate-600 hover:bg-slate-50"
+                reservedView === key ? "bg-slate-100 font-semibold text-slate-900" : "text-slate-600 hover:bg-slate-50"
               }`}
             >
               <Icon size={16} />
@@ -405,6 +433,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
                   ? isAdmin ? "Company Dashboard" : `${department.name} Dashboard`
                   : view === "work" ? `${department.name} Workspace`
                   : view === "exit" ? "Exit Process"
+                  : view === "workflow" ? "Workflows"
                   : view === "requests" ? "Department Requests"
                   : view === "people" ? "People & Roles"
                   : view === "profile" ? "My Profile"
@@ -453,7 +482,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
                       key={req.id}
                       onClick={() => {
                         setNotificationsOpen(false);
-                        setView("requests");
+                        openReserved("requests");
                       }}
                       className="flex w-full gap-3 border-b border-slate-100 p-3 text-left hover:bg-slate-50"
                     >
@@ -505,7 +534,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
                   </div>
                   <button
                     onClick={() => {
-                      setView("profile");
+                      openReserved("profile");
                       setProfileOpen(false);
                     }}
                     className="mt-2 flex w-full items-center gap-2 p-2 text-left text-[10px] text-slate-600 hover:bg-slate-50"
@@ -576,7 +605,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
                         </div>
                       ))}
                     </div>
-                    <button onClick={() => setView("work")} className="btn-secondary mt-3">
+                    <button onClick={() => { const work = workspaceTabs.find((tab) => tab.target === "work"); if (work) openWorkspaceTab(work); }} className="btn-secondary mt-3">
                       Open task management
                     </button>
                   </div>
@@ -586,7 +615,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
                       .filter((request: any) => request.source_code === department.code || request.target_code === department.code || request.source_name === department.name || request.target_name === department.name)
                       .slice(0, 4)
                       .map((request: any) => (
-                        <button key={request.id} onClick={() => setView("requests")} className="flex w-full items-center justify-between gap-3 border-b border-slate-100 py-2 text-left">
+                        <button key={request.id} onClick={() => openReserved("requests")} className="flex w-full items-center justify-between gap-3 border-b border-slate-100 py-2 text-left">
                           <span className="min-w-0">
                             <b className="block truncate text-[10px] text-slate-800">{request.title}</b>
                             <small className="text-[9px] text-slate-500">{request.reference}</small>
@@ -597,7 +626,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
                     {!requests.some((request: any) => request.source_code === department.code || request.target_code === department.code || request.source_name === department.name || request.target_name === department.name) && (
                       <p className="py-5 text-center text-[10px] text-slate-400">No recent department requests.</p>
                     )}
-                    <button onClick={() => setView("requests")} className="btn-secondary mt-3">
+                    <button onClick={() => openReserved("requests")} className="btn-secondary mt-3">
                       Open department requests
                     </button>
                   </div>
@@ -643,7 +672,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
             </section>
           )}
 
-          {view === "exit" && canAccessExit && <ExitProcessWorkspace />}
+          {view === "exit" && canAccessExit && <ExitProcessWorkspace panel={exitView} onPanelChange={setExitView} />}
 
           {view === "requests" && (
             <DepartmentRequests
@@ -688,7 +717,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
             </>
           )}
 
-          {view === "profile" && <ProfilePage user={user} department={department} isPlatformAdmin={isAdmin} onBack={() => setView("overview")} />}
+          {view === "profile" && <ProfilePage user={user} department={department} isPlatformAdmin={isAdmin} onBack={() => { const home = workspaceTabs.find((tab) => tab.kind === "main") || workspaceTabs[0]; if (home) openWorkspaceTab(home); }} />}
 
           {create && (
             <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 p-4">

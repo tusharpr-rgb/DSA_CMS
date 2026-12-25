@@ -85,7 +85,7 @@ try {
     const demoPassword = process.env.DEMO_USER_PASSWORD || "";
     if (demoPassword.length < 12) throw new Error("Set DEMO_USER_PASSWORD (at least 12 characters) to seed demo accounts.");
     const demoHash = await bcrypt.hash(demoPassword, 12);
-    const demoAccounts = [["MSI Demo HR Head", "demo.hr.head@msi.com.np", "HRA", "department_head"], ["MSI Demo HR Administrator", "demo.hr.admin@msi.com.np", "HRA", "department_admin"], ...depts.filter(([code]) => code !== "HRA").map(([code, name]) => [`MSI Demo ${name} Head`, `demo.${code.toLowerCase()}.head@msi.com.np`, code, "department_head"])];
+    const demoAccounts = depts.flatMap(([code, name]) => { const prefix = code.toLowerCase(); return [[`MSI Demo ${name} Head`, `demo.${prefix}.head@msi.com.np`, code, "department_head"], [`MSI Demo ${name} Admin`, `demo.${prefix}.admin@msi.com.np`, code, "department_admin"], [`MSI Demo ${name} Team Member`, `demo.${prefix}.employee@msi.com.np`, code, "employee"]]; });
     for (const [demoName, demoEmail, code, roleKey] of demoAccounts) {
       const { rows: [dept] } = await client.query("select id from departments where organization_id=$1 and code=$2", [org.id, code]);
       const { rows: [demoUser] } = await client.query("insert into users(name,email,password_hash) values($1,$2,$3) on conflict(email) do update set name=excluded.name,password_hash=excluded.password_hash,status='active' returning id", [demoName, demoEmail, demoHash]);

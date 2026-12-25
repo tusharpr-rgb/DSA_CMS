@@ -16,13 +16,18 @@ export async function POST(request: NextRequest) {
     const { departmentCode: rawCode, code: otp } = await request.json();
     const departmentCode = typeof rawCode === "string" ? rawCode.trim().toUpperCase() : "";
     const { rows: [grant] } = await database().query(
-      `select d.id as department_id,d.code as department_code,r.role_key,r.permissions,u.id as user_id,u.name,u.email,ur.organization_id
+      `select d.id as department_id,d.code as department_code,r.role_key,
+              r.permissions || case when d.code='HRA' and exists (
+                select 1 from user_exit_process_access e
+                where e.organization_id=ur.organization_id and e.user_id=u.id and e.department_id=d.id
+              ) then array['hr.tasks.read','hr.tasks.update']::text[] else array[]::text[] end as permissions,
+              u.id as user_id,u.name,u.email,ur.organization_id
        from departments d join user_roles ur on ur.organization_id=d.organization_id and ur.user_id=$1
        join roles r on r.id=ur.role_id join users u on u.id=ur.user_id
        where d.organization_id=$2 and d.code=$3 and d.module_status in ('active','first_module')
          and (ur.department_id=d.id or (ur.department_id is null and r.role_key in ('super_admin','director')))
          and u.status='active'
-       order by case when r.role_key='super_admin' then 0 when r.role_key='director' then 1 when r.role_key='department_head' then 2 else 3 end limit 1`,
+       order by case when r.role_key='super_admin' then 0 when r.role_key='director' then 1 when r.role_key='department_head' then 2 when r.role_key='department_admin' then 3 else 4 end,ur.assigned_at limit 1`,
       [current.userId, current.organizationId, departmentCode],
     );
     if (!grant) return NextResponse.json({ error: "That department is not assigned to this account." }, { status: 403 });

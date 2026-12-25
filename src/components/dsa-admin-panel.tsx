@@ -4,20 +4,24 @@ import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   Activity, AlertTriangle, ArrowDownRight, ArrowUpRight, Bell, Boxes, BriefcaseBusiness, Building2,
-  CalendarDays, Check, CheckCheck, ChevronDown, ChevronRight, CircleHelp, ClipboardCheck, Clock3, Cloud, Pin,
+  CalendarDays, Check, CheckCheck, ChevronDown, ChevronRight, ChevronUp, CircleHelp, ClipboardCheck, Clock3, Cloud, Pin, RefreshCw,
   Command, Cpu, Download, FileText, Filter, Gauge, GitBranch, Globe2, Grip,
   HardDrive, History, Home, KeyRound, LayoutDashboard, ListChecks, ListTodo, ListTree,
-  LockKeyhole, LogOut, Menu, MoreHorizontal, Network, Plus, Search, Settings,
+  LockKeyhole, LogOut, Mail, Menu, MoreHorizontal, Network, Plus, Search, Send, Settings,
   FolderKanban, Shield, ShieldCheck, Sparkles, UserCog, UserPlus, Users, Workflow, X,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { WorkflowBuilder } from "@/components/workflow-builder";
+import { WorkflowOverview } from "@/components/workflow-context";
 import { ProfilePage } from "@/components/profile-page";
 import { PageTransitionLoader } from "@/components/common/page-transition-loader";
 import { useSystemTheme } from "@/lib/use-system-theme";
 import { departmentModules } from "@/modules/departments";
-import { defaultWorkspaceTabs, normalizeWorkspaceTabs, readWorkspaceTabs, workspaceNavigationStorageKey, type WorkspaceTab } from "@/lib/workspace-navigation";
+import { defaultWorkspaceTabs, departmentOwnsExitModule, departmentRoleOptions, normalizeWorkspaceTabs, readWorkspaceTabs, workspaceNavigationStorageKey, workspacePath, type WorkspaceTab } from "@/lib/workspace-navigation";
 import demoUsers from "@/data/demo-users.json";
+import { DepartmentRequests } from "@/components/department-requests";
+import { QuickAccessPanel } from "@/components/quick-access";
+import { ExitProcessWorkspace } from "@/components/exit-process-workspace";
 
 type RequestStatus = "New" | "Under Review" | "Requirements Analysis" | "Approved" | "Rejected" | "In Development" | "Testing" | "Completed" | "On Hold";
 type RequestTab = "Overview" | "Requirements" | "Workflow Analysis" | "Discussion" | "Files & Attachments" | "Activity History";
@@ -29,7 +33,7 @@ type RequestRecord = {
   files: string[]; comments: { person: string; text: string; date: string }[];
   history: { title: string; detail: string; date: string }[];
 };
-type ProjectRecord = { id: string; title: string; department: string; assignee: string; progress: number; stage: string; status: string; requestId: string; due: string };
+type ProjectRecord = { id: string; title: string; department: string; assignee: string; progress: number; stage: string; status: string; requestId: string; due: string; updates?: { date: string; author: string; note: string; status: string }[] };
 type DirectoryUser = { name:string; email:string; employeeCode:string; department:string; role:string; status:"Active"|"Pending"|"Inactive"; phone:string; location:string; manager:string; joined:string; lastActive:string; permissions:string[] };
 const userPermissionOptions = ["All departments", "All modules", "Create and edit", "Approve requests", "Manage users and roles", "Configure workflows and integrations", "View audit logs", "DSA workspace", "View and update requests", "Manage workflow drafts", "View system monitoring", "HR workspace", "View and create HR requests", "Approve HR work", "Manage HR users", "Finance workspace", "View finance requests", "Engineering workspace", "Projects workspace", "View project requests", "View assigned work", "Update assigned work", "Submit automation requests", "Manage department users"];
 function permissionsForRole(role:string, department:string) {
@@ -46,6 +50,8 @@ const departmentNames = ["HR & Administration", "Finance", "Engineering & Design
 const navItems: NavItem[] = [
   { label: "Overview", icon: LayoutDashboard },
   { label: "Automation Requests", icon: Workflow },
+  { label: "DSA Request Inbox", icon: ClipboardCheck },
+  { label: "Quick User Access", icon: UserCog },
   { label: "Active Projects", icon: Boxes },
   { label: "Department Workspaces", icon: Building2 },
   { label: "Workflow Builder", icon: GitBranch },
@@ -54,11 +60,10 @@ const navItems: NavItem[] = [
   { label: "Integrations", icon: Network },
   { label: "System Monitoring", icon: Gauge },
   { label: "Activity & Audit Logs", icon: History },
-  { label: "Exit Process", icon: LogOut },
   { label: "Settings", icon: Settings },
 ];
 
-const workspaceTabIcons: Record<string, LucideIcon> = { LayoutDashboard, ListChecks, ListTodo, Workflow, LogOut, BriefcaseBusiness, FileText, ClipboardCheck, CalendarDays, FolderKanban, GitBranch, ShieldCheck, Activity, Building2, Users, Settings, CircleHelp };
+const workspaceTabIcons: Record<string, LucideIcon> = { LayoutDashboard, ListChecks, ListTodo, Workflow, LogOut, BriefcaseBusiness, FileText, History, Mail, Send, ClipboardCheck, CalendarDays, FolderKanban, GitBranch, ShieldCheck, Activity, Building2, Users, Settings, CircleHelp };
 
 const seedRequests: RequestRecord[] = [
   { id: "DSA-REQ-2026-0284", title: "Employee Exit Clearance Automation", department: "HR & Administration", requester: "Demo HR User", submitted: "10 Dec 2026", priority: "High", status: "Under Review", businessProblem: "Exit clearances are coordinated through email and spreadsheets, making ownership and completion difficult to track.", existingProcess: "HR emails Finance, IT, Administration and the employee's manager. Each department replies separately and HR consolidates the responses manually.", requestedAutomation: "Create one exit case with departmental clearance steps, owners, due dates, reminders, approvals and a final signed record.", outcome: "A single auditable clearance record and reduced follow-up time.", users: "HR team, Finance, IT, Administration, line managers", assignee: "Unassigned", internal: "Review access controls for employee documents before approval.", files: ["Exit-clearance-current-process.pdf", "Clearance-checklist.xlsx"], comments: [{ person: "Demo HR User", text: "We currently follow up with four teams over email for each separation.", date: "10 Dec · 10:42" }], history: [{ title: "Request submitted", detail: "Submitted by Demo HR User · HR & Administration", date: "10 Dec · 09:18" }, { title: "Assigned to DSA review queue", detail: "Automatic routing", date: "10 Dec · 09:18" }] },
@@ -134,7 +139,7 @@ export function DsaAdminPanel({ user }: { user: { id: string; name: string; emai
   const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTab[]>([]);
   const [editingWorkspaceTab, setEditingWorkspaceTab] = useState<WorkspaceTab | null>(null);
   const [workspaceTabDepartment, setWorkspaceTabDepartment] = useState("");
-  const [workflowPublished, setWorkflowPublished] = useState(false);
+  const [workflowSummary, setWorkflowSummary] = useState<Record<string, unknown> | null>(null);
   const [selectedDepartment, setSelectedDepartment] = useState("");
   const [selectedProject, setSelectedProject] = useState<ProjectRecord | null>(null);
   const [integrationStates, setIntegrationStates] = useState<Record<string, boolean>>({ "Microsoft SharePoint": true, "Microsoft 365": true, "Google Workspace": false, Odoo: true, "Email Services": true, "APIs & Webhooks": false });
@@ -162,9 +167,32 @@ export function DsaAdminPanel({ user }: { user: { id: string; name: string; emai
     if (saved.length && JSON.stringify(saved) !== JSON.stringify(normalized)) window.localStorage.setItem(workspaceNavigationStorageKey, JSON.stringify(normalized));
   }, []);
   useEffect(() => {
+    if (!selectedDepartment) return;
+    const department = departmentModules.find((item) => item.name === selectedDepartment);
+    if (!department) return;
+    let cancelled = false;
+    fetch(`/api/workspace-navigation?department=${encodeURIComponent(department.code)}`, { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok || cancelled) return;
+        const tabs = await response.json() as WorkspaceTab[];
+        if (!cancelled && Array.isArray(tabs) && tabs.length) setWorkspaceTabs((current) => [...current.filter((item) => item.departmentName !== selectedDepartment), ...tabs]);
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [selectedDepartment]);
+  useEffect(() => {
     try { const saved = window.localStorage.getItem("msi-demo-users"); if (saved) setUsers(JSON.parse(saved) as DirectoryUser[]); } catch { /* Keep the bundled demo directory. */ }
   }, []);
   useEffect(() => { window.localStorage.setItem("msi-demo-users", JSON.stringify(users)); }, [users]);
+  useEffect(() => {
+    if (active !== "Overview") return;
+    let cancelled = false;
+    fetch("/api/workflows/summary", { cache: "no-store" })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => { if (!cancelled && data) setWorkflowSummary(data); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [active]);
 
   function notify(message: string) { setToast(message); window.setTimeout(() => setToast(""), 3200); }
   function navigate(label: string) { if (departmentNames.includes(label)) { setActive("Department Workspaces"); setSelectedDepartment(label); } else { setActive(label); setSelectedDepartment(""); } setMobileOpen(false); setLocalSearch(""); }
@@ -203,22 +231,60 @@ export function DsaAdminPanel({ user }: { user: { id: string; name: string; emai
   }
   function updateUser(email:string, patch:Partial<DirectoryUser>) { setUsers((current)=>current.map((item)=>item.email===email?{...item,...patch}:item)); notify("User access details updated in the local prototype."); }
   function addRole(event: FormEvent<HTMLFormElement>) { event.preventDefault(); setModal(null); notify("Role created in the prototype permission model."); }
+  async function persistDepartmentTabs(departmentName: string, tabs: WorkspaceTab[]) {
+    const department = departmentModules.find((item) => item.name === departmentName);
+    if (!department) return;
+    try {
+      const response = await fetch("/api/workspace-navigation", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ departmentCode: department.code, tabs }) });
+      if (!response.ok) { const data = await response.json().catch(() => ({})); notify(data.error || "Navigation could not be saved to the server."); }
+    } catch { notify("Navigation saved locally; server is unavailable."); }
+  }
   function saveWorkspaceTab(tab: WorkspaceTab) {
     const saved = { ...tab, id: tab.id || `tab-${Date.now()}` };
-    setWorkspaceTabs((current) => {
-      const next = editingWorkspaceTab ? current.map((item) => item.id === editingWorkspaceTab.id ? saved : item) : [...current, saved];
-      window.localStorage.setItem(workspaceNavigationStorageKey, JSON.stringify(next));
-      return next;
-    });
-    setEditingWorkspaceTab(null); setModal(null); notify("Department navigation saved for the workspace preview.");
+    const next = editingWorkspaceTab ? workspaceTabs.map((item) => item.id === editingWorkspaceTab.id ? saved : item) : [...workspaceTabs, saved];
+    setWorkspaceTabs(next);
+    window.localStorage.setItem(workspaceNavigationStorageKey, JSON.stringify(next));
+    void persistDepartmentTabs(saved.departmentName, next.filter((item) => item.departmentName === saved.departmentName));
+    setEditingWorkspaceTab(null); setModal(null); notify("Department navigation saved for this department.");
   }
   function removeWorkspaceTab(tab: WorkspaceTab) {
-    setWorkspaceTabs((current) => {
-      const next = current.filter((item) => item.id !== tab.id && item.parentId !== tab.id);
-      window.localStorage.setItem(workspaceNavigationStorageKey, JSON.stringify(next));
-      return next;
-    });
+    const next = workspaceTabs.filter((item) => item.id !== tab.id && item.parentId !== tab.id);
+    setWorkspaceTabs(next);
+    window.localStorage.setItem(workspaceNavigationStorageKey, JSON.stringify(next));
+    void persistDepartmentTabs(tab.departmentName, next.filter((item) => item.departmentName === tab.departmentName));
     notify(`“${tab.label}” removed from the department navigation.`);
+  }
+  function reorderWorkspaceTabs(departmentName: string, tabs: WorkspaceTab[]) {
+    const next = [...workspaceTabs.filter((item) => item.departmentName !== departmentName), ...tabs];
+    setWorkspaceTabs(next);
+    window.localStorage.setItem(workspaceNavigationStorageKey, JSON.stringify(next));
+    void persistDepartmentTabs(departmentName, tabs);
+    notify("Tab order, level and visibility saved for this department.");
+  }
+  function resetWorkspaceTabs(departmentName: string) {
+    const department = departmentModules.find((item) => item.name === departmentName);
+    if (!department) return;
+    const defaults = defaultWorkspaceTabs(department.code, department.name);
+    const next = [...workspaceTabs.filter((item) => item.departmentName !== departmentName), ...defaults];
+    setWorkspaceTabs(next);
+    window.localStorage.setItem(workspaceNavigationStorageKey, JSON.stringify(next));
+    void persistDepartmentTabs(departmentName, defaults);
+    notify(`“${departmentName}” tabs reset to the default layout.`);
+  }
+  function addProjectUpdate(projectId: string, patch: { status: string; note: string; progress?: number }) {
+    setProjects((current) => current.map((item) => item.id === projectId ? {
+      ...item,
+      status: patch.status,
+      progress: typeof patch.progress === "number" ? Math.max(0, Math.min(100, patch.progress)) : item.progress,
+      updates: [{ date: new Date().toLocaleString(), author: user.name, note: patch.note || `Status changed to ${patch.status}.`, status: patch.status }, ...(item.updates || [])],
+    } : item));
+    setSelectedProject((current) => current && current.id === projectId ? {
+      ...current,
+      status: patch.status,
+      progress: typeof patch.progress === "number" ? Math.max(0, Math.min(100, patch.progress)) : current.progress,
+      updates: [{ date: new Date().toLocaleString(), author: user.name, note: patch.note || `Status changed to ${patch.status}.`, status: patch.status }, ...(current.updates || [])],
+    } : current);
+    notify(`${projectId} status updated to ${patch.status}.`);
   }
   function exportAudit() {
     const lines = [["Date", "User", "Department", "Action", "Module"], ["10 Dec 2026 10:42", "Demo HR User", "HR & Administration", "Submitted automation request", "Automation Requests"], ["10 Dec 2026 08:30", "Demo Analyst", "Finance", "Started requirements analysis", "Automation Requests"], ["09 Dec 2026 16:12", "Demo Admin", "DSA", "Updated integration settings", "Integrations"]].map((row) => row.map((cell) => `"${cell.replaceAll('"', '""')}"`).join(",")).join("\n");
@@ -253,12 +319,14 @@ export function DsaAdminPanel({ user }: { user: { id: string; name: string; emai
       </header>
       <main className="mx-auto max-w-[1700px] px-4 py-5 sm:px-6 lg:px-7">
         {toast && <div role="status" className="fixed right-5 top-[74px] z-[70] flex items-center gap-2 border border-emerald-200 bg-white px-4 py-3 text-xs text-slate-700 shadow-lg"><CheckCheck size={15} className="text-emerald-600"/>{toast}</div>}
-        {active === "Overview" && <Dashboard requests={requests} projects={projects} onRequest={openRequest} onNavigate={navigate}/>}
+        {active === "Overview" && <Dashboard requests={requests} projects={projects} workflowSummary={workflowSummary} onRequest={openRequest} onNavigate={navigate}/>}
         {active === "Automation Requests" && <RequestsPage items={visibleRequests} requests={requests} active={active} search={localSearch} setSearch={setLocalSearch} priority={priorityFilter} setPriority={setPriorityFilter} department={departmentFilter} setDepartment={setDepartmentFilter} onOpen={openRequest}/>}
         {active === "Active Projects" && <ProjectsPage projects={projects} active={active} onOpen={setSelectedProject}/>}
+        {active === "DSA Request Inbox" && <div className="p-1"><DepartmentRequests departments={departmentModules.map(({ code, name }) => ({ code, name }))} currentDepartmentCode="DSA" isPlatformAdmin canCreate={false}/></div>}
+        {active === "Quick User Access" && <div className="p-1"><QuickAccessPanel/></div>}
         {active === "Department Workspaces" && !selectedDepartment && <DepartmentsPage departments={departmentNames} requests={requests} projects={projects} onSelect={(name) => setSelectedDepartment(name)} onCreate={() => setModal("project")}/>}
-        {selectedDepartment && <DepartmentWorkspacePage name={selectedDepartment} requests={requests.filter((item) => item.department === selectedDepartment)} projects={projects.filter((item) => item.department === selectedDepartment)} tabs={workspaceTabs.filter((item) => item.departmentName === selectedDepartment)} onRequest={openRequest} onManageAccess={() => { setSelectedDepartment(""); navigate("User Management"); }} onAddTab={() => { setWorkspaceTabDepartment(selectedDepartment); setEditingWorkspaceTab(null); setModal("workspace-tab"); }} onEditTab={(tab) => { setWorkspaceTabDepartment(selectedDepartment); setEditingWorkspaceTab(tab); setModal("workspace-tab"); }} onDeleteTab={removeWorkspaceTab} onBack={() => { setSelectedDepartment(""); navigate("Department Workspaces"); }}/>}
-        {active === "Workflow Builder" && <WorkflowBuilder departments={departmentNames} requests={requests.map(({ id, title, department, status, assignee }) => ({ id, title, department, status, assignee }))} published={workflowPublished} setPublished={setWorkflowPublished} onToast={notify}/>}
+        {selectedDepartment && <DepartmentWorkspacePage name={selectedDepartment} requests={requests.filter((item) => item.department === selectedDepartment)} projects={projects.filter((item) => item.department === selectedDepartment)} tabs={workspaceTabs.filter((item) => item.departmentName === selectedDepartment)} onRequest={openRequest} onManageAccess={() => { setSelectedDepartment(""); navigate("User Management"); }} onAddTab={() => { setWorkspaceTabDepartment(selectedDepartment); setEditingWorkspaceTab(null); setModal("workspace-tab"); }} onEditTab={(tab) => { setWorkspaceTabDepartment(selectedDepartment); setEditingWorkspaceTab(tab); setModal("workspace-tab"); }} onDeleteTab={removeWorkspaceTab} onReorderTabs={(tabs) => reorderWorkspaceTabs(selectedDepartment, tabs)} onResetTabs={() => resetWorkspaceTabs(selectedDepartment)} onBack={() => { setSelectedDepartment(""); navigate("Department Workspaces"); }}/>}
+        {active === "Workflow Builder" && <WorkflowBuilder onToast={notify}/>}
         {active === "User Management" && <UsersPage users={users} active={active} search={localSearch} setSearch={setLocalSearch} onNew={() => setModal("user")} onUpdateUser={updateUser} onToast={notify}/>}
         {active === "Roles & Permissions" && <RolesPage active={active} permissions={rolePermissions} setPermissions={setRolePermissions} onNew={() => setModal("role")} onToast={notify}/>}
         {active === "Integrations" && <IntegrationsPage active={active} states={integrationStates} setStates={setIntegrationStates} onToast={notify}/>}
@@ -270,12 +338,12 @@ export function DsaAdminPanel({ user }: { user: { id: string; name: string; emai
     </div>
 
     {selectedRequest && <RequestDrawer item={selectedRequest} tab={requestTab} setTab={setRequestTab} onClose={() => setSelectedRequest(null)} onStatus={changeRequestStatus} onPatch={(patch) => updateRequest(selectedRequest.id, patch)} onCreateProject={createProjectFromRequest} notify={notify}/>}
-    {selectedProject && <ProjectDrawer project={selectedProject} onClose={() => setSelectedProject(null)} onRequest={() => { const source = requests.find((request) => request.id === selectedProject.requestId); if (source) openRequest(source); setSelectedProject(null); }}/>}
+    {selectedProject && <ProjectDrawer project={selectedProject} onClose={() => setSelectedProject(null)} onUpdate={(patch) => addProjectUpdate(selectedProject.id, patch)} onRequest={() => { const source = requests.find((request) => request.id === selectedProject.requestId); if (source) openRequest(source); setSelectedProject(null); }}/>}
     {modal && <Modal title={modal === "user" ? "Add platform user" : modal === "role" ? "Create role" : modal === "workspace-tab" ? editingWorkspaceTab ? "Edit department tab" : "Create department tab" : "Create department workspace"} onClose={() => { setModal(null); setEditingWorkspaceTab(null); }}>{modal === "user" ? <UserForm departments={departmentNames} onSubmit={addUser} onCancel={() => setModal(null)}/> : modal === "role" ? <RoleForm onSubmit={addRole} onCancel={() => setModal(null)}/> : modal === "workspace-tab" ? <WorkspaceTabForm departmentName={workspaceTabDepartment} availableTabs={workspaceTabs.filter((tab) => tab.departmentName === workspaceTabDepartment)} initial={editingWorkspaceTab} onSubmit={saveWorkspaceTab} onCancel={() => { setModal(null); setEditingWorkspaceTab(null); }}/> : <ProjectForm departments={departmentNames} onSubmit={(event) => { event.preventDefault(); setModal(null); notify("Department workspace request created for DSA review."); }} onCancel={() => setModal(null)}/>}</Modal>}
   </div>;
 }
 
-function Dashboard({ requests, projects, onRequest, onNavigate }: { requests: RequestRecord[]; projects: ProjectRecord[]; onRequest: (item: RequestRecord) => void; onNavigate: (page: string) => void }) {
+function Dashboard({ requests, projects, workflowSummary, onRequest, onNavigate }: { requests: RequestRecord[]; projects: ProjectRecord[]; workflowSummary: Record<string, unknown> | null; onRequest: (item: RequestRecord) => void; onNavigate: (page: string) => void }) {
   const pending = requests.filter((item) => ["New", "Under Review", "Requirements Analysis"].includes(item.status)); const statusRows: [string, number, string][] = [["New","bg-[#d71920]"],["Under Review","bg-amber-500"],["Requirements Analysis","bg-blue-600"],["In Development","bg-indigo-600"],["Testing","bg-violet-500"],["Completed","bg-emerald-600"]].map(([label,color])=>[label,requests.filter(item=>item.status===label).length,color]);
   return <>
     <SectionTitle eyebrow="DSA · CENTRAL OPERATIONS" title="Executive dashboard" subtitle="Automation intake, delivery health and department activity across MSI." action={<div className="flex gap-2"><button onClick={() => onNavigate("Automation Requests")} className="btn-secondary"><ListChecks size={14}/>View request queue</button><button onClick={() => onNavigate("Active Projects")} className="btn-primary"><Plus size={14}/>Active projects</button></div>}/>
@@ -292,6 +360,7 @@ function Dashboard({ requests, projects, onRequest, onNavigate }: { requests: Re
       <section className="surface"><div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5"><div><h2 className="text-sm font-semibold">Department activity</h2><p className="mt-0.5 text-[10px] text-slate-500">Request volume and live delivery by workspace</p></div><button onClick={()=>onNavigate("Department Workspaces")} className="text-[10px] font-medium text-[#c41a22]">All departments →</button></div><div className="grid grid-cols-2 gap-px bg-slate-100 sm:grid-cols-3 xl:grid-cols-4">{departmentNames.map((name)=><button key={name} onClick={()=>onNavigate(name)} className="bg-white p-3 text-left hover:bg-slate-50"><span className="flex items-center justify-between"><b className="max-w-36 truncate text-[10px] font-medium">{name}</b><span className="h-1.5 w-1.5 rounded-full bg-emerald-500"/></span><span className="mt-2 flex items-end justify-between"><b className="text-lg">{requests.filter(item=>item.department===name).length}</b><small className="text-[9px] text-slate-400">{projects.filter(item=>item.department===name&&item.status!=="Completed").length} active projects</small></span></button>)}</div></section>
       <section className="surface"><div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5"><div><h2 className="text-sm font-semibold">Active development projects</h2><p className="mt-0.5 text-[10px] text-slate-500">Delivery stage and current DSA owner</p></div><button onClick={()=>onNavigate("Active Projects")} className="text-[10px] font-medium text-[#c41a22]">All projects →</button></div><div className="divide-y divide-slate-100">{projects.filter((item)=>item.status!=="Completed").slice(0,3).map((item)=><button key={item.id} onClick={()=>onNavigate("Active Projects")} className="w-full px-4 py-3 text-left hover:bg-slate-50"><span className="flex items-center justify-between"><b className="max-w-[70%] truncate text-[10px] font-medium">{item.title}</b><span className="text-[9px] text-slate-400">{item.progress}%</span></span><span className="mt-1.5 flex items-center justify-between text-[9px] text-slate-500"><span>{item.department} · {item.assignee}</span><span>{item.stage}</span></span><span className="mt-2 block h-1 bg-slate-100"><i className="block h-1 bg-[#d71920]" style={{width:`${item.progress}%`}}/></span></button>)}</div></section>
     </div>
+    <div className="mt-4"><WorkflowOverview summary={workflowSummary as Parameters<typeof WorkflowOverview>[0]["summary"]} onOpen={() => onNavigate("Workflow Builder")} /></div>
     <section className="surface mt-4"><div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5"><div><h2 className="text-sm font-semibold">Recent activities</h2><p className="mt-0.5 text-[10px] text-slate-500">Administrative and automation events</p></div><button onClick={()=>onNavigate("Activity & Audit Logs")} className="text-[10px] font-medium text-[#c41a22]">Audit log →</button></div><div className="grid gap-0 divide-y divide-slate-100 md:grid-cols-3 md:divide-x md:divide-y-0">{[["AS","Demo HR User","Submitted Employee Exit Clearance Automation","HR & Administration · 09:18"],["SK","Demo Analyst","Started requirements analysis","Finance · 08:30"],["TP","Demo Admin","Updated SharePoint connection settings","DSA · Yesterday"]].map(([initials,name,action,detail])=><div key={action} className="flex gap-3 p-4"><span className="grid h-8 w-8 shrink-0 place-items-center bg-slate-100 text-[9px] font-semibold text-slate-600">{initials}</span><span><b className="block text-[10px] font-medium">{name}</b><span className="mt-0.5 block text-[10px] text-slate-600">{action}</span><small className="text-[9px] text-slate-400">{detail}</small></span></div>)}</div></section>
   </>;
 }
@@ -319,10 +388,65 @@ function DepartmentsPage({ departments, requests, projects, onSelect, onCreate }
   return <><SectionTitle eyebrow="INDEPENDENT WORKSPACES" title="Department workspaces" subtitle="Each department owns separate request, project, workflow and access records." action={<button className="btn-primary" onClick={onCreate}><Plus size={14}/>Create workspace</button>}/><div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4"><MetricCard label="Configured departments" value={departments.length} icon={Building2}/><MetricCard label="Active department projects" value={projects.filter((item) => item.status !== "Completed").length} icon={Boxes} tone="blue"/><MetricCard label="Completed automations" value={projects.filter((item) => item.status === "Completed").length} icon={CheckCheck} tone="green"/><MetricCard label="Assigned users" value={departments.length} icon={Users} tone="violet"/></div><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{departments.map((name,index)=>{const reqCount=requests.filter((item)=>item.department===name).length;const activeProjects=projects.filter((item)=>item.department===name&&item.status!=="Completed").length;return <article key={name} className="surface p-4 transition hover:-translate-y-0.5 hover:shadow-md"><div className="flex items-start gap-3"><span className="grid h-9 w-9 place-items-center bg-slate-100 text-slate-600"><Building2 size={16}/></span><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-2"><h3 className="text-[11px] font-semibold">{name}</h3><StatusTag status="Active"/></div><p className="mt-1 text-[9px] text-slate-500">Head: {index===0?"Demo HR User":index===1?"Demo Finance User":"Department administrator assigned"}</p></div></div><div className="mt-4 grid grid-cols-3 gap-2 border-y border-slate-100 py-3"><div><b className="block text-sm">{reqCount}</b><small className="text-[9px] text-slate-400">Requests</small></div><div><b className="block text-sm">{activeProjects}</b><small className="text-[9px] text-slate-400">Active projects</small></div><div><b className="block text-sm">{projects.filter((item)=>item.department===name&&item.status==="Completed").length}</b><small className="text-[9px] text-slate-400">Completed</small></div></div><div className="mt-3 flex items-center justify-between"><span className="text-[9px] text-slate-400">Department workspace</span><button onClick={()=>onSelect(name)} className="text-[10px] font-medium text-[#c41a22]">Open workspace →</button></div></article>;})}</div></>;
 }
 
-function DepartmentWorkspacePage({ name, requests, projects, tabs, onRequest, onBack, onManageAccess, onAddTab, onEditTab, onDeleteTab }: { name:string; requests:RequestRecord[]; projects:ProjectRecord[]; tabs:WorkspaceTab[]; onRequest:(item:RequestRecord)=>void; onBack:()=>void; onManageAccess:()=>void; onAddTab:()=>void; onEditTab:(tab:WorkspaceTab)=>void; onDeleteTab:(tab:WorkspaceTab)=>void }) {
+function DepartmentWorkspacePage({ name, requests, projects, tabs, onRequest, onBack, onManageAccess, onAddTab, onEditTab, onDeleteTab, onReorderTabs, onResetTabs }: { name:string; requests:RequestRecord[]; projects:ProjectRecord[]; tabs:WorkspaceTab[]; onRequest:(item:RequestRecord)=>void; onBack:()=>void; onManageAccess:()=>void; onAddTab:()=>void; onEditTab:(tab:WorkspaceTab)=>void; onDeleteTab:(tab:WorkspaceTab)=>void; onReorderTabs:(tabs:WorkspaceTab[])=>void; onResetTabs:()=>void }) {
+  function moveTab(tab: WorkspaceTab, direction: -1 | 1) {
+    const siblings = tab.kind === "main" ? tabs.filter((item) => item.kind === "main") : tabs.filter((item) => item.kind === "secondary" && item.parentId === tab.parentId);
+    const index = siblings.findIndex((item) => item.id === tab.id);
+    const swapWith = siblings[index + direction];
+    if (!swapWith) return;
+    const next = [...tabs];
+    const a = next.findIndex((item) => item.id === tab.id);
+    const b = next.findIndex((item) => item.id === swapWith.id);
+    [next[a], next[b]] = [next[b], next[a]];
+    onReorderTabs(next);
+  }
+  const [draggingId, setDraggingId] = useState("");
+  const [openTab, setOpenTab] = useState<WorkspaceTab | null>(null);
+  if (openTab) {
+    const exitPanels = ["cases", "workflow", "history", "invitations", "report", "email", "control"];
+    return <>
+      <button onClick={() => setOpenTab(null)} className="mb-4 text-[10px] text-slate-500 hover:text-slate-900">← {name} workspace tabs</button>
+      {openTab.target === "exit" ? <ExitProcessWorkspace panel={(openTab.exitView && exitPanels.includes(openTab.exitView) ? openTab.exitView : "cases") as "cases" | "workflow" | "history" | "invitations" | "report" | "email" | "control"} /> : <section className="surface p-6">
+        <p className="text-[10px] font-semibold uppercase tracking-widest text-msi-red">{name} · Department workspace</p>
+        <h1 className="mt-2 text-xl font-semibold">{openTab.label}</h1>
+        <p className="mt-2 max-w-2xl text-sm text-slate-500">{openTab.description || "This department tab opens on its own workspace route."}</p>
+        <p className="mt-4 text-xs text-slate-400">{openTab.target === "work" ? "Task Management opens from the department workspace for this department." : openTab.target === "requests" ? "Department requests for this department are managed from the department requests screen." : "This module screen is configured by the department admin."}</p>
+      </section>}
+    </>;
+  }
+  function dropTab(target: WorkspaceTab | "main") {
+    const dragged = tabs.find((tab) => tab.id === draggingId);
+    if (!dragged) return;
+    if (target !== "main" && dragged.id === target.id) { setDraggingId(""); return; }
+    const rest = tabs.filter((tab) => tab.id !== dragged.id && !(dragged.kind === "main" && tab.parentId === dragged.id));
+    const moved: WorkspaceTab = target === "main" ? { ...dragged, kind: "main", parentId: undefined } : target.kind === "main" ? { ...dragged, kind: "secondary", parentId: target.id } : { ...dragged, kind: "secondary", parentId: target.parentId };
+    let insertAt = rest.length;
+    if (target === "main") { const lastMain = rest.map((tab) => tab.kind).lastIndexOf("main"); insertAt = lastMain >= 0 ? lastMain + 1 : 0; }
+    else if (target.kind === "main") { const lastChild = rest.map((tab) => tab.parentId === target.id).lastIndexOf(true); insertAt = lastChild >= 0 ? lastChild + 1 : rest.indexOf(target) + 1; }
+    else { insertAt = rest.indexOf(target) + 1; }
+    const next = [...rest.slice(0, insertAt), moved, ...rest.slice(insertAt)];
+    setDraggingId("");
+    onReorderTabs(next);
+  }
   const statusCounts = ["New", "Under Review", "Requirements Analysis", "In Development", "Testing", "Completed", "On Hold", "Rejected"].map((status) => ({ status, count: requests.filter((item) => item.status === status).length }));
   const recent = requests.flatMap((item) => item.history.slice(0, 1).map((event) => ({ item, event }))).slice(0, 5);
-  return <><button onClick={onBack} className="mb-4 text-[10px] text-slate-500 hover:text-slate-900">← All departments</button><SectionTitle eyebrow="DEPARTMENT WORKSPACE" title={name} subtitle="Workspace health, requests, projects and the department’s configured navigation." action={<div className="flex gap-2"><button onClick={onManageAccess} className="btn-secondary"><UserCog size={13}/>Manage access</button><button onClick={onAddTab} className="btn-primary"><Plus size={13}/>Add main / secondary tab</button></div>}/><div className="mb-4 grid gap-3 sm:grid-cols-4"><MetricCard label="Requests" value={requests.length} icon={Workflow} tone="red"/><MetricCard label="Active projects" value={projects.filter(item=>item.status!=="Completed").length} icon={Boxes} tone="blue"/><MetricCard label="Completed automations" value={projects.filter(item=>item.status==="Completed").length} icon={CheckCheck} tone="green"/><MetricCard label="Needs attention" value={requests.filter(item=>["New","Under Review","Requirements Analysis","On Hold"].includes(item.status)).length} icon={Activity} tone="amber"/></div><section className="surface mb-4"><div className="flex items-center justify-between border-b border-slate-100 p-4"><div><h2 className="text-xs font-semibold">Workspace navigation</h2><p className="mt-1 text-[9px] text-slate-500">All main and secondary tabs. Demo navigation is initialized from JSON and can be configured here.</p></div><button onClick={onAddTab} className="btn-secondary h-8"><Plus size={12}/>Create tab</button></div><div className="grid gap-2 p-3 md:grid-cols-2">{tabs.length ? tabs.map((tab) => <div key={tab.id} className={`flex min-w-0 items-center gap-3 border border-slate-100 p-3 ${tab.kind === "secondary" ? "ml-5" : ""}`}><span className={`grid h-8 w-8 shrink-0 place-items-center ${tab.kind === "main" ? "bg-rose-50 text-[#d71920]" : "bg-slate-100 text-slate-600"}`}><WorkspaceTabIcon name={tab.icon || (tab.kind === "main" ? "LayoutDashboard" : "ListTree")}/></span><div className="min-w-0 flex-1"><div className="flex items-center gap-2"><b className="truncate text-[10px]">{tab.label}</b><Tag>{tab.kind === "main" ? "Main tab" : `Secondary · ${tabs.find((parent) => parent.id === tab.parentId)?.label || "Main"}`}</Tag></div><p className="truncate text-[9px] text-slate-500">{tab.description}</p></div><button title="Edit tab" onClick={()=>onEditTab(tab)} className="text-[9px] text-slate-500 hover:text-[#d71920]">Edit</button><button title="Delete tab" onClick={()=>onDeleteTab(tab)} className="text-[9px] text-slate-500 hover:text-rose-700">Delete</button></div>) : <p className="p-5 text-center text-[10px] text-slate-500">No tabs configured. Add a main screen or secondary tab.</p>}</div></section><div className="grid gap-4 xl:grid-cols-2"><section className="surface"><div className="border-b p-4"><h2 className="text-xs font-semibold">Request activity</h2><p className="mt-1 text-[9px] text-slate-500">Current status and latest recorded update</p></div><div className="grid grid-cols-4 gap-2 border-b p-3 sm:grid-cols-8">{statusCounts.map(({status,count})=><div key={status}><b className="block text-[11px]">{count}</b><span className="text-[8px] text-slate-500">{status}</span></div>)}</div><div className="divide-y">{requests.length?requests.map((item)=><button onClick={()=>onRequest(item)} key={item.id} className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-slate-50"><span><small className="block text-[9px] text-slate-400">{item.id}</small><b className="mt-1 block text-[10px]">{item.title}</b></span><StatusTag status={item.status}/></button>):<div className="p-7 text-center text-[10px] text-slate-400">No requests in this department yet.</div>}</div></section><section className="surface"><div className="border-b p-4"><h2 className="text-xs font-semibold">Projects & recent activity</h2><p className="mt-1 text-[9px] text-slate-500">Department delivery and request history</p></div><div className="divide-y">{projects.length?projects.map((item)=><div key={item.id} className="p-3"><div className="flex justify-between"><b className="text-[10px]">{item.title}</b><StatusTag status={item.status}/></div><p className="mt-1 text-[9px] text-slate-500">{item.id} · {item.assignee} · {item.stage} · {item.progress}%</p></div>):<div className="p-5 text-center text-[10px] text-slate-400">No active projects in this preview.</div>}{recent.map(({item,event},index)=><div key={`${item.id}-${index}`} className="flex justify-between gap-3 p-3 text-[9px]"><span className="min-w-0 truncate"><b>{event.title}</b> · {item.title}</span><span className="shrink-0 text-slate-400">{event.date}</span></div>)}</div></section></div></>;
+  return <><button onClick={onBack} className="mb-4 text-[10px] text-slate-500 hover:text-slate-900">← All departments</button><SectionTitle eyebrow="DEPARTMENT WORKSPACE" title={name} subtitle="Workspace health, requests, projects and the department’s configured navigation." action={<div className="flex flex-wrap gap-2"><button onClick={onResetTabs} className="btn-secondary"><RefreshCw size={13}/>Reset tabs</button><button onClick={onManageAccess} className="btn-secondary"><UserCog size={13}/>Manage access</button><button onClick={onAddTab} className="btn-primary"><Plus size={13}/>Add main / secondary tab</button></div>}/><div className="mb-4 grid gap-3 sm:grid-cols-4"><MetricCard label="Requests" value={requests.length} icon={Workflow} tone="red"/><MetricCard label="Active projects" value={projects.filter(item=>item.status!=="Completed").length} icon={Boxes} tone="blue"/><MetricCard label="Completed automations" value={projects.filter(item=>item.status==="Completed").length} icon={CheckCheck} tone="green"/><MetricCard label="Needs attention" value={requests.filter(item=>["New","Under Review","Requirements Analysis","On Hold"].includes(item.status)).length} icon={Activity} tone="amber"/></div><section className="surface mb-4"><div className="flex items-center justify-between border-b border-slate-100 p-4"><div><h2 className="text-xs font-semibold">Workspace navigation</h2><p className="mt-1 text-[9px] text-slate-500">All main and secondary tabs. Demo navigation is initialized from JSON and can be configured here.</p></div><button onClick={onAddTab} className="btn-secondary h-8"><Plus size={12}/>Create tab</button></div><div className="p-3">
+      <div onDragOver={(event) => event.preventDefault()} onDrop={() => dropTab("main")} className={`mb-2 border border-dashed px-3 py-2 text-center text-[9px] ${draggingId ? "border-[#d71920] bg-rose-50 text-[#b81720]" : "border-slate-200 text-slate-400"}`}>Drag any tab here to make it a Main tab</div>
+      {tabs.length ? <div className="space-y-2">{tabs.filter((tab) => tab.kind === "main").map((mainTab) => {
+        const children = tabs.filter((tab) => tab.kind === "secondary" && tab.parentId === mainTab.id);
+        const renderCard = (tab: WorkspaceTab) => <div key={tab.id} draggable onDragStart={(event) => { setDraggingId(tab.id); event.dataTransfer.effectAllowed = "move"; }} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.stopPropagation(); dropTab(tab); }} className={`flex min-w-0 cursor-grab items-center gap-2 border bg-white px-2.5 py-1.5 active:cursor-grabbing ${draggingId === tab.id ? "border-[#d71920] opacity-60" : "border-slate-100"} ${tab.kind === "secondary" ? "ml-4" : ""}`}>
+          <span className="text-slate-300"><Grip size={12}/></span>
+          <span className={`grid h-6 w-6 shrink-0 place-items-center ${tab.kind === "main" ? "bg-rose-50 text-[#d71920]" : "bg-slate-100 text-slate-600"}`}><WorkspaceTabIcon name={tab.icon || (tab.kind === "main" ? "LayoutDashboard" : "ListTree")} size={12}/></span>
+          <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-1.5"><b className="truncate text-[10px]">{tab.label}</b><Tag>{tab.kind === "main" ? "Main" : `Secondary · ${tabs.find((parent) => parent.id === tab.parentId)?.label || "Main"}`}</Tag>{tab.visibleRoles?.length ? <Tag>{tab.visibleRoles.map((role) => departmentRoleOptions.find((item) => item.key === role)?.label || role).join(", ")}</Tag> : <Tag>Everyone</Tag>}</div>{tab.description && <p className="truncate text-[9px] text-slate-500">{tab.description}</p>}</div>
+          <button title="Move up" aria-label={`Move ${tab.label} up`} onClick={() => moveTab(tab, -1)} className="grid h-5 w-5 place-items-center border border-slate-200 text-slate-500 hover:border-slate-400 hover:text-slate-800"><ChevronUp size={11}/></button>
+          <button title="Move down" aria-label={`Move ${tab.label} down`} onClick={() => moveTab(tab, 1)} className="grid h-5 w-5 place-items-center border border-slate-200 text-slate-500 hover:border-slate-400 hover:text-slate-800"><ChevronDown size={11}/></button>
+          <a title="Open tab" href={workspacePath(tab.departmentCode, tab.id)} className="text-[9px] font-medium text-msi-red hover:underline">Open</a>
+          <button title="Edit tab" onClick={() => onEditTab(tab)} className="text-[9px] text-slate-500 hover:text-[#d71920]">Edit</button>
+          <button title="Delete tab" onClick={() => onDeleteTab(tab)} className="text-[9px] text-slate-500 hover:text-rose-700">Delete</button>
+        </div>;
+        return <div key={mainTab.id} className="space-y-2">{renderCard(mainTab)}{children.map(renderCard)}</div>;
+      })}</div> : <p className="p-5 text-center text-[10px] text-slate-500">No tabs configured. Add a main screen or secondary tab.</p>}
+      </div></section><div className="grid gap-4 xl:grid-cols-2"><section className="surface"><div className="border-b p-4"><h2 className="text-xs font-semibold">Request activity</h2><p className="mt-1 text-[9px] text-slate-500">Current status and latest recorded update</p></div><div className="grid grid-cols-4 gap-2 border-b p-3 sm:grid-cols-8">{statusCounts.map(({status,count})=><div key={status}><b className="block text-[11px]">{count}</b><span className="text-[8px] text-slate-500">{status}</span></div>)}</div><div className="divide-y">{requests.length?requests.map((item)=><button onClick={()=>onRequest(item)} key={item.id} className="flex w-full items-center justify-between gap-3 p-3 text-left hover:bg-slate-50"><span><small className="block text-[9px] text-slate-400">{item.id}</small><b className="mt-1 block text-[10px]">{item.title}</b></span><StatusTag status={item.status}/></button>):<div className="p-7 text-center text-[10px] text-slate-400">No requests in this department yet.</div>}</div></section><section className="surface"><div className="border-b p-4"><h2 className="text-xs font-semibold">Projects & recent activity</h2><p className="mt-1 text-[9px] text-slate-500">Department delivery and request history</p></div><div className="divide-y">{projects.length?projects.map((item)=><div key={item.id} className="p-3"><div className="flex justify-between"><b className="text-[10px]">{item.title}</b><StatusTag status={item.status}/></div><p className="mt-1 text-[9px] text-slate-500">{item.id} · {item.assignee} · {item.stage} · {item.progress}%</p></div>):<div className="p-5 text-center text-[10px] text-slate-400">No active projects in this preview.</div>}{recent.map(({item,event},index)=><div key={`${item.id}-${index}`} className="flex justify-between gap-3 p-3 text-[9px]"><span className="min-w-0 truncate"><b>{event.title}</b> · {item.title}</span><span className="shrink-0 text-slate-400">{event.date}</span></div>)}</div></section></div></>;
 }
 
 function WorkspaceTabIcon({ name, size = 14 }: { name:string; size?:number }) {
@@ -333,7 +457,9 @@ function WorkspaceTabIcon({ name, size = 14 }: { name:string; size?:number }) {
 function WorkspaceTabForm({ departmentName, availableTabs, initial, onSubmit, onCancel }: { departmentName:string; availableTabs:WorkspaceTab[]; initial:WorkspaceTab|null; onSubmit:(tab:WorkspaceTab)=>void; onCancel:()=>void }) {
   const department = departmentModules.find((item) => item.name === departmentName) || departmentModules[0];
   const parentOptions = availableTabs.filter((tab) => tab.kind === "main" && tab.id !== initial?.id);
-  return <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); const kind = String(data.get("kind")) as WorkspaceTab["kind"]; const target = String(data.get("target")) as WorkspaceTab["target"]; onSubmit({ id: initial?.id || "", departmentCode: department.code, departmentName: department.name, label: String(data.get("label")).trim(), icon: String(data.get("icon") || "Workflow"), kind, parentId: kind === "secondary" ? String(data.get("parentId") || parentOptions[0]?.id || "") : undefined, target, description: String(data.get("description")).trim() }); }} className="space-y-3"><label className="field-label">Department<input className="field mt-1" value={department.name} readOnly/></label><label className="field-label">Tab name<input name="label" className="field mt-1" required maxLength={48} defaultValue={initial?.label || ""} placeholder="e.g. Leave Management"/></label><div className="grid gap-3 sm:grid-cols-2"><label className="field-label">Navigation level<select name="kind" className="field mt-1" defaultValue={initial?.kind || "secondary"}><option value="main">Main tab</option><option value="secondary">Secondary tab</option></select></label><label className="field-label">Navigation icon<select name="icon" className="field mt-1" defaultValue={initial?.icon || "Workflow"}>{[["LayoutDashboard","Dashboard"],["ListTodo","Task list"],["Workflow","Workflow"],["LogOut","Exit / handover"],["BriefcaseBusiness","Workspace"],["FileText","Documents"],["ClipboardCheck","Checklist"],["CalendarDays","Calendar"],["FolderKanban","Projects"],["GitBranch","Process flow"],["ShieldCheck","Security"],["Activity","Activity"],["Building2","Department"],["Users","People"],["Settings2","Settings"],["CircleHelp","Support"]].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label></div><label className="field-label">Screen to open<select name="target" className="field mt-1" defaultValue={initial?.target || "custom"}><option value="overview">Department dashboard</option><option value="work">Task Management / workspace</option><option value="exit">Exit Process</option><option value="requests">Department requests</option><option value="custom">New module screen</option></select></label><label className="field-label">Show secondary tab under<select name="parentId" className="field mt-1" defaultValue={initial?.parentId || parentOptions[0]?.id || ""} disabled={parentOptions.length === 0}>{parentOptions.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}</select></label><label className="field-label">What this screen is for<textarea name="description" className="field mt-1 min-h-20" maxLength={180} defaultValue={initial?.description || ""} placeholder="Short description for department users"/></label><p className="text-[9px] leading-4 text-slate-500">This saves navigation and screen metadata in this browser. It does not create backend files or deploy code.</p><div className="flex justify-end gap-2 pt-1"><button type="button" onClick={onCancel} className="btn-secondary">Cancel</button><button className="btn-primary">Save tab</button></div></form>;
+  const [kind, setKind] = useState<WorkspaceTab["kind"]>(initial?.kind || "secondary");
+  const [formError, setFormError] = useState("");
+  return <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); const target = String(data.get("target")) as WorkspaceTab["target"]; const parentId = String(data.get("parentId") || ""); if (kind === "secondary" && !parentId) { setFormError("Secondary tab needs a main tab as its parent. Create a main tab first."); return; } if (target === "exit" && !departmentOwnsExitModule(department.code)) { setFormError("Exit Process can only be added to HR & Administration or DSA. Other departments keep their own routes."); return; } setFormError(""); onSubmit({ id: initial?.id || "", departmentCode: department.code, departmentName: department.name, label: String(data.get("label")).trim(), icon: String(data.get("icon") || "Workflow"), kind, parentId: kind === "secondary" ? parentId : undefined, target, description: String(data.get("description")).trim(), visibleRoles: data.getAll("visibleRoles").map(String) }); }} className="space-y-3"><label className="field-label">Department<input className="field mt-1" value={department.name} readOnly/></label><label className="field-label">Tab name<input name="label" className="field mt-1" required maxLength={48} defaultValue={initial?.label || ""} placeholder="e.g. Leave Management"/></label><p className="text-[9px] leading-4 text-slate-500">This tab opens only inside {department.name} at <span className="font-mono">{workspacePath(department.code, initial?.id || `${department.code.toLowerCase()}-new-tab`)}</span>. It is not shown in any other department.</p><div className="grid gap-3 sm:grid-cols-2"><label className="field-label">Navigation level<select name="kind" className="field mt-1" value={kind} onChange={(event) => { setKind(event.target.value as WorkspaceTab["kind"]); setFormError(""); }}><option value="main">Main tab</option><option value="secondary">Secondary tab</option></select></label><label className="field-label">Navigation icon<select name="icon" className="field mt-1" defaultValue={initial?.icon || "Workflow"}>{[["LayoutDashboard","Dashboard"],["ListTodo","Task list"],["Workflow","Workflow"],["LogOut","Exit / handover"],["BriefcaseBusiness","Workspace"],["FileText","Documents"],["ClipboardCheck","Checklist"],["CalendarDays","Calendar"],["FolderKanban","Projects"],["GitBranch","Process flow"],["ShieldCheck","Security"],["Activity","Activity"],["Building2","Department"],["Users","People"],["Settings2","Settings"],["CircleHelp","Support"]].map(([value,label]) => <option key={value} value={value}>{label}</option>)}</select></label></div><label className="field-label">Screen to open<select name="target" className="field mt-1" defaultValue={initial?.target || "custom"}><option value="overview">Department dashboard</option><option value="work">Task Management / workspace</option><option value="exit">Exit Process</option><option value="requests">Department requests</option><option value="custom">New module screen</option></select></label><label className="field-label">Show secondary tab under<select name="parentId" className="field mt-1" defaultValue={initial?.parentId || parentOptions[0]?.id || ""} disabled={kind === "main" || parentOptions.length === 0}>{kind === "main" ? <option value="">Not needed for a main tab</option> : parentOptions.length === 0 ? <option value="">No main tab available</option> : parentOptions.map((tab) => <option key={tab.id} value={tab.id}>{tab.label}</option>)}</select></label>{formError && <p role="alert" className="border border-rose-200 bg-rose-50 px-3 py-2 text-[10px] text-rose-700">{formError}</p>}<div><span className="field-label">Visible to roles (leave all unchecked = everyone in the department)</span><div className="mt-1 flex flex-wrap gap-3">{departmentRoleOptions.map((role) => <label key={role.key} className="flex items-center gap-1.5 text-[10px] text-slate-600"><input type="checkbox" name="visibleRoles" value={role.key} defaultChecked={initial?.visibleRoles?.includes(role.key)} className="accent-[#d71920]"/>{role.label}</label>)}</div></div><label className="field-label">What this screen is for<textarea name="description" className="field mt-1 min-h-20" maxLength={180} defaultValue={initial?.description || ""} placeholder="Short description for department users"/></label><p className="text-[9px] leading-4 text-slate-500">Tabs are saved for this department on the server (audited) and shown to the selected roles. Drag and drop on the department workspace to change order or make a tab main/secondary. New module screens are coded later on their own route.</p><div className="flex justify-end gap-2 pt-1"><button type="button" onClick={onCancel} className="btn-secondary">Cancel</button><button className="btn-primary">Save tab</button></div></form>;
 }
 
 function WorkflowPage({ active, stages, setStages, published, setPublished, onToast }: { active:string; stages:string[]; setStages:(stages:string[])=>void; published:boolean; setPublished:(value:boolean)=>void; onToast:(message:string)=>void }) {
@@ -381,8 +507,32 @@ function SettingsPage({ active, onSave }: { active:string; onSave:()=>void }) {
   return <><SectionTitle eyebrow="PLATFORM CONFIGURATION" title={active} subtitle="Central MSI settings for the DSA automation control platform." action={<button onClick={onSave} className="btn-primary"><Check size={13}/>Save changes</button>}/><div className="grid gap-4 xl:grid-cols-[1fr_.7fr]"><section className="surface divide-y">{settings.map((label,index)=><div key={label} className="flex flex-col justify-between gap-2 p-4 sm:flex-row sm:items-center"><span><b className="block text-[10px] font-medium">{label}</b><small className="text-[9px] text-slate-500">Configure {label.toLowerCase()} for the MSI platform.</small></span>{label.toLowerCase().includes("notification")||label.toLowerCase().includes("reminder")||label.toLowerCase().includes("alert")||label.toLowerCase().includes("enforcement")?<input type="checkbox" defaultChecked={index!==3} className="h-4 w-4 accent-[#d71920]"/>:<input className="field h-8 max-w-xs" defaultValue={index===0?"Mahavir Shree International":index===3?"Asia/Kathmandu":"Enabled"}/>}</div>)}</section><section className="surface p-4"><span className="grid h-9 w-9 place-items-center bg-blue-50 text-blue-700"><LockKeyhole size={16}/></span><h2 className="mt-3 text-xs font-semibold">Configuration access</h2><p className="mt-1 text-[10px] leading-5 text-slate-500">Changes to global configuration are restricted to DSA Super Admin and are written to the platform audit trail.</p><div className="mt-4 border border-slate-200 bg-slate-50 p-3"><small className="text-[9px] text-slate-400">Last changed</small><b className="mt-1 block text-[10px]">Demo Admin · 09 Dec 2026</b></div></section></div></>;
 }
 
-function ProjectDrawer({ project, onClose, onRequest }: { project:ProjectRecord; onClose:()=>void; onRequest:()=>void }) {
-  return <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/30" onClick={onClose}><aside onClick={(e)=>e.stopPropagation()} className="flex h-full w-full max-w-[640px] flex-col border-l bg-white shadow-2xl"><div className="flex items-start justify-between border-b p-5"><div><Tag tone="slate">{project.id}</Tag><h2 className="mt-2 text-base font-semibold">{project.title}</h2><p className="mt-1 text-[10px] text-slate-500">{project.department} · {project.stage}</p></div><IconButton label="Close" onClick={onClose}><X size={16}/></IconButton></div><div className="flex-1 overflow-y-auto p-5"><div className="grid grid-cols-2 gap-3"><Info label="Project status"><StatusTag status={project.status}/></Info><Info label="Due date">{project.due}</Info><Info label="Assigned personnel">{project.assignee}</Info><Info label="Progress">{project.progress}%</Info></div><div className="mt-4"><div className="flex justify-between text-[10px]"><b>Delivery progress</b><span>{project.progress}%</span></div><div className="mt-2 h-2 bg-slate-100"><i className="block h-2 bg-[#d71920]" style={{width:`${project.progress}%`}}/></div></div><h3 className="mb-2 mt-6 text-xs font-semibold">Project workspace</h3><div className="grid gap-2 sm:grid-cols-2">{["Original request", "Requirements documentation", "Workflow design", "Development activities", "Testing & quality", "Deployment & handover", "Project files", "Activity history"].map((item,index)=><button key={item} className="flex items-center gap-2 border border-slate-200 p-3 text-left text-[10px] hover:bg-slate-50"><span className="grid h-7 w-7 place-items-center bg-slate-100 text-slate-500"><FileText size={13}/></span><span>{item}<small className="mt-0.5 block text-[8px] text-slate-400">{index===0?project.requestId:"Project section"}</small></span><ChevronRight size={12} className="ml-auto text-slate-400"/></button>)}</div></div><div className="flex justify-between border-t bg-slate-50 p-4"><button onClick={onRequest} className="btn-secondary h-8 text-[10px]">Open linked request</button><button className="btn-primary h-8 text-[10px]">Update project</button></div></aside></div>;
+function ProjectDrawer({ project, onClose, onRequest, onUpdate }: { project:ProjectRecord; onClose:()=>void; onRequest:()=>void; onUpdate:(patch:{status:string;note:string;progress?:number})=>void }) {
+  const [status, setStatus] = useState(project.status);
+  const [progress, setProgress] = useState(String(project.progress));
+  const [note, setNote] = useState("");
+  const updates = project.updates || [];
+  return <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/30" onClick={onClose}><aside onClick={(e)=>e.stopPropagation()} className="flex h-full w-full max-w-[680px] flex-col border-l bg-white shadow-2xl">
+    <div className="flex items-start justify-between border-b p-5"><div><div className="flex flex-wrap items-center gap-2"><Tag tone="slate">{project.id}</Tag><StatusTag status={project.status}/></div><h2 className="mt-2 text-base font-semibold">{project.title}</h2><p className="mt-1 text-[10px] text-slate-500">{project.department} · {project.stage} · Linked request {project.requestId}</p></div><IconButton label="Close" onClick={onClose}><X size={16}/></IconButton></div>
+    <div className="flex-1 overflow-y-auto p-5">
+      <div className="grid gap-3 sm:grid-cols-3"><Info label="Project status"><StatusTag status={project.status}/></Info><Info label="Current stage"><Tag tone="blue">{project.stage}</Tag></Info><Info label="Due date">{project.due}</Info><Info label="Assigned DSA owner">{project.assignee}</Info><Info label="Department">{project.department}</Info><Info label="Progress">{project.progress}%</Info></div>
+      <div className="mt-4"><div className="flex justify-between text-[10px]"><b>Delivery progress</b><span>{project.progress}%</span></div><div className="mt-2 h-2 bg-slate-100"><i className="block h-2 bg-[#d71920]" style={{width:`${project.progress}%`}}/></div></div>
+      <div className="mt-5 border border-slate-200 bg-slate-50/60 p-3">
+        <h3 className="text-xs font-semibold">Add status update</h3>
+        <p className="mt-0.5 text-[9px] text-slate-500">Post an update to the project timeline. Status and progress change with it.</p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          <label className="field-label">Status<select value={status} onChange={(e)=>setStatus(e.target.value)} className="field mt-1 h-8 text-[10px]">{["In Progress","Testing","Completed","On Hold"].map((value)=><option key={value}>{value}</option>)}</select></label>
+          <label className="field-label">Progress %<input type="number" min={0} max={100} value={progress} onChange={(e)=>setProgress(e.target.value)} className="field mt-1 h-8 text-[10px]"/></label>
+        </div>
+        <label className="field-label mt-2 block">Update note<textarea value={note} onChange={(e)=>setNote(e.target.value)} placeholder="What changed, what is next, blockers…" className="field mt-1 min-h-16 py-1.5 text-[10px]"/></label>
+        <div className="mt-2 flex justify-end"><button type="button" onClick={() => { onUpdate({ status, note: note.trim(), progress: Number(progress) }); setNote(""); }} className="btn-primary h-8 text-[10px]"><Send size={12}/>Post update</button></div>
+      </div>
+      <h3 className="mb-2 mt-6 text-xs font-semibold">Status updates timeline</h3>
+      {updates.length ? <ol className="relative ml-2 space-y-3 border-l border-slate-200 pl-4">{updates.map((update, index) => <li key={index} className="relative"><span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#d71920]"/><div className="flex flex-wrap items-center gap-2"><StatusTag status={update.status}/><span className="text-[9px] text-slate-400">{update.date} · {update.author}</span></div><p className="mt-1 text-[10px] leading-4 text-slate-700">{update.note}</p></li>)}</ol> : <p className="border border-dashed border-slate-200 p-4 text-center text-[10px] text-slate-400">No status updates yet. Post the first update above.</p>}
+      <h3 className="mb-2 mt-6 text-xs font-semibold">Project workspace</h3><div className="grid gap-2 sm:grid-cols-2">{["Original request", "Requirements documentation", "Workflow design", "Development activities", "Testing & quality", "Deployment & handover", "Project files", "Activity history"].map((item,index)=><button key={item} className="flex items-center gap-2 border border-slate-200 p-3 text-left text-[10px] hover:bg-slate-50"><span className="grid h-7 w-7 place-items-center bg-slate-100 text-slate-500"><FileText size={13}/></span><span>{item}<small className="mt-0.5 block text-[8px] text-slate-400">{index===0?project.requestId:"Project section"}</small></span><ChevronRight size={12} className="ml-auto text-slate-400"/></button>)}</div>
+    </div>
+    <div className="flex justify-between border-t bg-slate-50 p-4"><button onClick={onRequest} className="btn-secondary h-8 text-[10px]">Open linked request</button><button onClick={onClose} className="btn-primary h-8 text-[10px]">Close</button></div>
+  </aside></div>;
 }
 
 function Modal({ title, onClose, children }: { title:string; onClose:()=>void; children:React.ReactNode }) { return <div className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/40 p-4" onClick={onClose}><section onClick={(e)=>e.stopPropagation()} className="surface w-full max-w-xl p-5 shadow-2xl"><div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3"><h2 className="text-sm font-semibold">{title}</h2><IconButton label="Close" onClick={onClose}><X size={15}/></IconButton></div>{children}</section></div>; }

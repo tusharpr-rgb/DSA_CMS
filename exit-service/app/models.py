@@ -122,6 +122,7 @@ class ExitEmailTemplate(Base):
     event: Mapped[str] = mapped_column(String(48), nullable=False)
     subject: Mapped[str] = mapped_column(String(190), nullable=False)
     body: Mapped[str] = mapped_column(Text, nullable=False)
+    html_body: Mapped[str] = mapped_column(Text, nullable=False, default="")
     updated_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now_utc, onupdate=now_utc)
 
@@ -140,5 +141,57 @@ class ExitEmailDelivery(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now_utc)
+
+
+class ExitInvitation(Base):
+    __tablename__ = "exit_invitations"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    employee_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    employee_email: Mapped[str] = mapped_column(String(190), nullable=False, index=True)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    created_by_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now_utc)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    case_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("exit_cases.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    email_status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    email_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    email_last_error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ExitEmailSettings(Base):
+    __tablename__ = "exit_email_settings"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(default=False)
+    smtp_host: Mapped[str] = mapped_column(String(190), nullable=False, default="")
+    smtp_port: Mapped[int] = mapped_column(Integer, nullable=False, default=587)
+    smtp_secure: Mapped[bool] = mapped_column(default=False)
+    smtp_user: Mapped[str] = mapped_column(String(190), nullable=False, default="")
+    smtp_password: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    mail_from: Mapped[str] = mapped_column(String(190), nullable=False, default="")
+    event_recipients: Mapped[dict[str, Any]] = mapped_column(JSON_DOCUMENT, nullable=False, default=dict)
+    events_disabled: Mapped[list[str]] = mapped_column(JSON_DOCUMENT, nullable=False, default=list)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    updated_by_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now_utc, onupdate=now_utc)
+
+
+class ExitWorkflowConfig(Base):
+    __tablename__ = "exit_workflow_config"
+
+    organization_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    config: Mapped[dict[str, Any]] = mapped_column(JSON_DOCUMENT, nullable=False, default=dict)
+    updated_by: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    updated_by_name: Mapped[str] = mapped_column(String(160), nullable=False, default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now_utc, onupdate=now_utc)
