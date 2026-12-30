@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { BrandLogo } from "@/components/common/brand-logo";
+import { ThemeToggle } from "@/components/common/theme-toggle";
+import { useToast } from "@/components/common/toast-provider";
 
 export type EmployeeForm = {
   employee_code: string;
@@ -177,14 +180,13 @@ export async function postJson<T>(path: string, value: unknown): Promise<T> {
 }
 
 export function ExitPublicForm({ invitationToken = "" }: { invitationToken?: string } = {}) {
+  const toast = useToast();
   const [form, setForm] = useState<EmployeeForm>(emptyForm);
   const [testMode, setTestMode] = useState(false);
   const [invitation, setInvitation] = useState<{ valid: boolean; reason: string; employee_name?: string; employee_email?: string; expires_at?: string } | null>(invitationToken ? null : { valid: true, reason: "" });
   const [result, setResult] = useState<{ reference: string; tracking_pin: string; status: string } | null>(null);
   const [file, setFile] = useState<File | null>(null);
-  const [uploadMessage, setUploadMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     setTestMode(new URLSearchParams(window.location.search).get("test") === "1");
@@ -222,9 +224,8 @@ export function ExitPublicForm({ invitationToken = "" }: { invitationToken?: str
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (dateProblem) { setError(dateProblem); return; }
+    if (dateProblem) { toast.push(dateProblem, "error"); return; }
     setBusy(true);
-    setError("");
     try {
       const submitted = await postJson<{ reference: string; tracking_pin: string; status: string }>("public/exit-requests", {
         ...form,
@@ -235,9 +236,10 @@ export function ExitPublicForm({ invitationToken = "" }: { invitationToken?: str
         invitation_token: invitationToken || form.invitation_token,
       });
       setResult(submitted);
+      toast.push(`Exit request ${submitted.reference} submitted successfully.`, "success");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The exit request could not be submitted.");
+      toast.push(caught instanceof Error ? caught.message : "The exit request could not be submitted.", "error");
     } finally {
       setBusy(false);
     }
@@ -246,8 +248,6 @@ export function ExitPublicForm({ invitationToken = "" }: { invitationToken?: str
   async function upload() {
     if (!result || !file) return;
     setBusy(true);
-    setError("");
-    setUploadMessage("");
     const body = new FormData();
     body.set("pin", result.tracking_pin);
     body.set("file", file);
@@ -255,20 +255,22 @@ export function ExitPublicForm({ invitationToken = "" }: { invitationToken?: str
       const response = await fetch(`/api/exit/public/exit-requests/${encodeURIComponent(result.reference)}/attachments`, { method: "POST", body, cache: "no-store" });
       const data = await response.json() as { error?: string; name?: string };
       if (!response.ok) throw new Error(data.error || `Upload failed (${response.status}).`);
-      setUploadMessage(`${data.name || "Document"} uploaded.`);
+      toast.push(`${data.name || "Document"} uploaded.`, "success");
       setFile(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The attachment could not be uploaded.");
+      toast.push(caught instanceof Error ? caught.message : "The attachment could not be uploaded.", "error");
     } finally {
       setBusy(false);
     }
   }
 
   return <main className="min-h-screen bg-msi-canvas p-4 text-msi-ink sm:p-8">
-    <section className="surface mx-auto max-w-4xl p-4 sm:p-7">
-      <div className="flex items-center justify-between gap-2"><a href="/track" className="text-xs font-medium text-slate-500 hover:text-msi-red">← Track a request</a>{testMode && <span className="border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800">Test mode · no invitation needed</span>}</div>
+    <section className="surface anim-fade-up mx-auto max-w-4xl overflow-hidden">
+      <div className="h-[2.5px] w-full bg-[#E21521]" />
+      <div className="p-4 sm:p-7">
+      <div className="flex flex-wrap items-center justify-between gap-2"><BrandLogo variant="lockup" markClassName="h-8 w-8" compact /><div className="flex items-center gap-2"><a href="/track" className="text-xs font-medium text-slate-500 hover:text-msi-red">Track a request →</a>{testMode && <span className="border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-800">Test mode</span>}<ThemeToggle /></div></div>
       <p className="mt-5 text-[10px] font-semibold uppercase tracking-widest text-msi-red">Mahavir Shree International</p>
-      <h1 className="mt-1 text-2xl font-semibold">Employee Exit & No Dues</h1>
+      <h1 className="mt-1 text-2xl font-semibold text-slate-900">Employee Exit & No Dues</h1>
       <p className="mt-2 text-sm text-slate-500">Complete your exit details and keep the tracking PIN to check progress.</p>
       {invitationToken && <div className="mt-4 border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
         {!invitation && <p>Checking your invitation…</p>}
@@ -282,20 +284,15 @@ export function ExitPublicForm({ invitationToken = "" }: { invitationToken?: str
         </div>
         <p className="text-xs text-slate-600">You can optionally attach a PDF or DOCX supporting document (maximum 10 MB).</p>
         <div className="flex flex-wrap gap-2"><input type="file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={busy} onChange={(event) => setFile(event.target.files?.[0] || null)} /><button type="button" className="btn-secondary" disabled={!file || busy} onClick={() => void upload()}>Upload attachment</button></div>
-        {uploadMessage && <p className="text-xs text-emerald-700">{uploadMessage}</p>}
         <div className="flex flex-wrap gap-2"><a href="/track" className="btn-primary">Track your request</a><a href={`/track/${encodeURIComponent(result.reference)}`} className="btn-secondary">View submitted form</a></div>
       </div> : inviteRequired ? <div className="mt-5 border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
         <b className="block text-slate-800">Invitation link required</b>
         <p className="mt-1">New exit requests can be submitted only through the secure invitation link sent by HR & Administration. Please open the link from your email or contact HR for a new invitation.</p>
       </div> : canSubmit ? <form className="mt-5" onSubmit={(event) => void submit(event)}>
         <EmployeeFields value={form} onChange={setForm} />
-        {dateProblem && <p className="mt-3 border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">{dateProblem}</p>}
         <button type="submit" className="btn-primary mt-5" disabled={busy}>{busy ? "Submitting…" : "Submit exit request"}</button>
       </form> : null}
+      </div>
     </section>
-    {error && <div role="alert" className="fixed right-4 top-4 z-[80] flex w-[min(390px,calc(100vw-2rem))] items-start gap-3 border border-rose-200 bg-white px-4 py-3 text-sm text-rose-700 shadow-lg">
-      <span className="min-w-0 flex-1 leading-5">{error}</span>
-      <button type="button" aria-label="Close error" onClick={() => setError("")} className="shrink-0 text-rose-500">✕</button>
-    </div>}
   </main>;
 }

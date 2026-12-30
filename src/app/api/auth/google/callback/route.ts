@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createSession, SESSION_COOKIE, SESSION_MAX_AGE_SECONDS } from "@/lib/auth";
+import { createMfaPending, MFA_PENDING_COOKIE, type MfaPending } from "@/lib/auth";
 import { database } from "@/lib/db";
 import { isCompanyEmailAllowed } from "@/lib/company-email";
+import { createTotpSecret, decryptTotpSecret, encryptTotpSecret } from "@/lib/totp";
 
 export const runtime = "nodejs";
 
@@ -35,7 +36,7 @@ export async function GET(request: NextRequest) {
     if (!infoResponse.ok) return fail(request, "userinfo");
     const info = await infoResponse.json() as { email?: string; email_verified?: boolean; name?: string };
     const email = (info.email || "").trim().toLowerCase();
-    if (!email || info.email_verified === false) return fail(request, "unverified");
+    if (!email || info.email_verified !== true) return fail(request, "unverified");
     if (!isCompanyEmailAllowed(email)) return fail(request, "domain");
     const { rows: [user] } = await database().query(
       `select u.id,u.name,u.email,r.role_key,
@@ -48,21 +49,39 @@ export async function GET(request: NextRequest) {
        join user_roles ur on ur.user_id=u.id
        join organizations o on o.id=ur.organization_id
        join roles r on r.id=ur.role_id
-       join departments d on d.organization_id=o.id and (d.id=ur.department_id or (ur.department_id is null and d.code='HRA'))
+       join departments d on d.organization_id=o.id and (d.id=ur.department_id or (ur.department_id is null and r.role_key in ('super_admin','director') and d.code='DSA'))
        where lower(u.email)=lower($1) and u.status='active' and o.status='active' and d.module_status in ('active','first_module')
          and (ur.department_id=d.id or (ur.department_id is null and r.role_key in ('super_admin','director')))
-       order by case when r.role_key='super_admin' then 0 when r.role_key='director' then 1 when r.role_key='department_head' then 2 when r.role_key='department_admin' then 3 else 4 end,case when d.code='HRA' then 0 else 1 end,ur.assigned_at limit 1`,
+       order by case when r.role_key='super_admin' then 0 when r.role_key='director' then 1 when r.role_key='department_head' then 2 when r.role_key='department_admin' then 3 else 4 end,ur.assigned_at limit 1`,
       [email],
     );
     if (!user) return fail(request, "noaccount");
-    const session = {
+    const session: MfaPending = {
       userId: String(user.id), organizationId: String(user.organization_id), departmentId: String(user.department_id), departmentCode: String(user.department_code),
       roleKey: String(user.role_key), name: String(user.name), email: String(user.email), rememberMe: true,
       permissions: Array.isArray(user.permissions) ? user.permissions.filter((item: unknown): item is string => typeof item === "string") : [],
     };
-    await database().query("insert into audit_events(organization_id,actor_id,department_id,action,entity_type,entity_id,details) values($1,$2,$3,'auth.google_signin','user',$4,$5)", [session.organizationId, session.userId, session.departmentId || null, session.userId, JSON.stringify({ email })]);
-    const response = NextResponse.redirect(new URL("/", request.url));
-    response.cookies.set(SESSION_COOKIE, await createSession(session), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: SESSION_MAX_AGE_SECONDS });
+    let { rows: [mfa] } = await database().query("select secret_ciphertext,enabled_at from user_department_mfa where user_id=$1 and department_id=$2", [session.userId, session.departmentId]);
+    if (!mfa) {
+      const secret = createTotpSecret();
+      await database().query(
+        "insert into user_department_mfa(user_id,organization_id,department_id,secret_ciphertext) values($1,$2,$3,$4) on conflict(user_id,department_id) do nothing",
+        [session.userId, session.organizationId, session.departmentId, encryptTotpSecret(secret)],
+      );
+      ({ rows: [mfa] } = await database().query("select secret_ciphertext,enabled_at from user_department_mfa where user_id=$1 and department_id=$2", [session.userId, session.departmentId]));
+    }
+    if (mfa && !mfa.enabled_at) {
+      try {
+        decryptTotpSecret(mfa.secret_ciphertext);
+      } catch {
+        await database().query(
+          "update user_department_mfa set secret_ciphertext=$1,failed_attempts=0,locked_until=null,updated_at=now() where user_id=$2 and department_id=$3 and enabled_at is null",
+          [encryptTotpSecret(createTotpSecret()), session.userId, session.departmentId],
+        );
+      }
+    }
+    const response = NextResponse.redirect(new URL(`/login?google=${mfa?.enabled_at ? "verify" : "setup"}`, request.url));
+    response.cookies.set(MFA_PENDING_COOKIE, await createMfaPending(session), { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/", maxAge: 10 * 60 });
     response.cookies.set("msi_google_state", "", { httpOnly: true, path: "/", maxAge: 0 });
     return response;
   } catch (error) {

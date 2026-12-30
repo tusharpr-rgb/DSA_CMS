@@ -1,11 +1,19 @@
 // Starts the Next.js app and the Python Exit Process service together so Exit Process never shows
 // "Exit Process service is unavailable" during local development.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 
 const root = process.cwd();
 const isWindows = process.platform === "win32";
+const appEnv = { ...process.env };
+try {
+  const source = readFileSync(path.join(root, ".env.local"), "utf8");
+  for (const line of source.split(/\r?\n/)) {
+    const match = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*$/);
+    if (match && !appEnv[match[1]]) appEnv[match[1]] = match[2].replace(/^['"]|['"]$/g, "");
+  }
+} catch { /* Shell-provided environment variables remain valid. */ }
 const pythonArgs = [
   "-m",
   "uvicorn",
@@ -18,7 +26,7 @@ const pythonArgs = [
   process.env.EXIT_SERVICE_PORT || "8000",
 ];
 const serviceEnv = {
-  ...process.env,
+  ...appEnv,
   EXIT_STORAGE_PATH: process.env.EXIT_STORAGE_PATH || path.join(root, "exit-service", "uploads"),
 };
 
@@ -56,7 +64,7 @@ const nextPort = process.env.DEV_PORT || "3000";
 const next = spawn(process.execPath, [nextBin, "dev", "--webpack", "--port", nextPort], {
   cwd: root,
   stdio: "inherit",
-  env: { ...process.env, PORT: nextPort },
+  env: { ...appEnv, PORT: nextPort },
 });
 
 let stopping = false;

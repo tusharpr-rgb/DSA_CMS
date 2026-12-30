@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { DsaAdminPanel } from "@/components/dsa-admin-panel";
+import { BrandLogo } from "@/components/common/brand-logo";
 import { readSession } from "@/lib/auth";
 import { database } from "@/lib/db";
 import { loadDepartmentNavigation } from "@/lib/workspace-navigation-server";
@@ -13,7 +14,7 @@ export default async function HomePage() {
   const canUsePlatform = session.permissions.includes("platform.manage") && !session.impersonatorId;
   if (canUsePlatform) return <DsaAdminPanel user={{ id: session.userId, name: session.name, email: session.email, role: session.roleKey }} />;
   const canUseAssigned = session.permissions.includes("assigned.tasks.read") || session.permissions.includes("department.tasks.read") || session.permissions.includes("hr.tasks.read");
-  if (!canUseAssigned || !session.departmentCode) return <main className="grid min-h-screen place-items-center bg-slate-50 p-6"><section className="surface max-w-md p-7 text-center"><img src="/brand/variation-2a.png" alt="Mahavir Shree International" className="mx-auto mb-7 h-auto w-full max-w-[280px]"/><h1 className="text-lg font-semibold">No workspace is assigned</h1><p className="mt-2 text-sm text-slate-500">Ask the MSI platform administrator to assign your account to a department.</p><form action="/api/auth/logout" method="post"><button className="btn-secondary mt-5">Sign out</button></form></section></main>;
+  if (!canUseAssigned || !session.departmentCode) return <main className="msi-auth-bg grid min-h-screen place-items-center p-6"><section className="surface anim-modal-in w-full max-w-md overflow-hidden text-center shadow-xl"><div className="h-[2.5px] w-full bg-[#E21521]" /><div className="p-7"><BrandLogo variant="full" className="mx-auto mb-6 w-[240px]" /><h1 className="text-lg font-semibold text-slate-900">No workspace is assigned</h1><p className="mt-2 text-sm text-slate-500">Ask the MSI platform administrator to assign your account to a department.</p><form action="/api/auth/logout" method="post"><button className="btn-secondary mt-5">Sign out</button></form></div></section></main>;
   const code = session.departmentCode.toUpperCase();
   let name = code;
   try {

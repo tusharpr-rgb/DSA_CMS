@@ -72,7 +72,7 @@ try {
   const passwordHash = await bcrypt.hash(password, 12);
   const { rows: [admin] } = await client.query(
     `insert into users(name, email, password_hash) values ($1,$2,$3)
-     on conflict(email) do update set name=excluded.name, status='active' returning id`,
+     on conflict(email) do update set name=excluded.name, password_hash=excluded.password_hash, status='active' returning id`,
     [name, email, passwordHash],
   );
   await client.query(

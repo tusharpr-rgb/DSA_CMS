@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, Check, CirclePlus, FileText, Send, Sparkles } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, CirclePlus, FileText, Send, Sparkles } from "lucide-react";
 import { WorkflowDiagram } from "@/components/workflow-diagram";
+import { useToast } from "@/components/common/toast-provider";
 import { integrationLabel, integrationOptions, type AutomationDiagram } from "@/lib/automation-diagram";
 
 type Department = { code: string; name: string };
@@ -23,21 +24,19 @@ const templates = [
 ];
 
 export function DepartmentRequests({ departments, currentDepartmentCode, isPlatformAdmin, canCreate }: { departments: Department[]; currentDepartmentCode: string; isPlatformAdmin: boolean; canCreate: boolean }) {
+  const toast = useToast();
   const [items, setItems] = useState<RequestItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [templateTitle, setTemplateTitle] = useState("");
   const [integrations, setIntegrations] = useState<string[]>([]);
   const [regenerating, setRegenerating] = useState("");
-  const [diagramError, setDiagramError] = useState("");
 
   async function load() {
     setLoading(true);
-    try { const response = await fetch("/api/department-requests", { cache: "no-store" }); const data = await response.json(); if (!response.ok) throw new Error(data.error || "Requests could not be loaded."); setItems(data); setError(""); }
-    catch (reason) { setError(reason instanceof Error ? reason.message : "Requests could not be loaded."); }
+    try { const response = await fetch("/api/department-requests", { cache: "no-store" }); const data = await response.json(); if (!response.ok) throw new Error(data.error || "Requests could not be loaded."); setItems(data); }
+    catch (reason) { toast.push(reason instanceof Error ? reason.message : "Requests could not be loaded.", "error"); }
     finally { setLoading(false); }
   }
   useEffect(() => { void load(); }, []);
@@ -48,7 +47,7 @@ export function DepartmentRequests({ departments, currentDepartmentCode, isPlatf
   }
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setBusy(true); setError("");
+    event.preventDefault(); setBusy(true);
     const form = event.currentTarget; const data = new FormData(form);
     try {
       const response = await fetch("/api/department-requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
@@ -60,30 +59,28 @@ export function DepartmentRequests({ departments, currentDepartmentCode, isPlatf
       const files = data.getAll("documents").filter((file): file is File => file instanceof File && file.size > 0);
       if (files.length) { const upload = new FormData(); files.forEach((file) => upload.append("files", file)); const attached = await fetch(`/api/department-requests/${result.id}/documents`, { method: "POST", body: upload }); const uploadResult = await attached.json(); if (!attached.ok) throw new Error(uploadResult.error || "Request was created, but attachments could not be uploaded."); }
       form.reset(); setTemplateTitle(""); setIntegrations([]); setCreating(false);
-      setNotice(`${result.reference} sent to ${result.target_name}. ${result.notified || 0} DSA user(s) notified${result.diagram ? ", workflow diagram generated" : ""}.`);
+      toast.push(`${result.reference} sent to ${result.target_name}. ${result.notified || 0} DSA user(s) notified${result.diagram ? ", workflow diagram generated" : ""}.`, "success", 6500);
       await load();
-      window.setTimeout(() => setNotice(""), 7000);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Request could not be submitted."); }
+    } catch (reason) { toast.push(reason instanceof Error ? reason.message : "Request could not be submitted.", "error"); }
     finally { setBusy(false); }
   }
 
   async function update(item: RequestItem, status: string) {
-    setError("");
     const note = window.prompt("Add a short update for the requesting department:", item.response_note || "");
     if (note === null) return;
     const response = await fetch(`/api/department-requests/${item.id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status, note }) });
-    const result = await response.json(); if (!response.ok) { setError(result.error || "Request could not be updated."); return; }
-    setNotice(`${item.reference} updated.`); await load(); window.setTimeout(() => setNotice(""), 5000);
+    const result = await response.json(); if (!response.ok) { toast.push(result.error || "Request could not be updated.", "error"); return; }
+    toast.push(`${item.reference} updated.`, "success"); await load();
   }
 
   async function regenerate(item: RequestItem) {
-    setRegenerating(item.id); setDiagramError("");
+    setRegenerating(item.id);
     try {
       const response = await fetch(`/api/department-requests/${item.id}/diagram`, { method: "POST" });
       const result = await response.json(); if (!response.ok) throw new Error(result.error || "Diagram could not be generated.");
-      setNotice(`${item.reference}: workflow diagram regenerated (${result.diagram_source === "gemini" ? "Gemini AI" : "template"}).`);
-      await load(); window.setTimeout(() => setNotice(""), 5000);
-    } catch (reason) { setDiagramError(reason instanceof Error ? reason.message : "Diagram could not be generated."); }
+      toast.push(`${item.reference}: workflow diagram regenerated (${result.diagram_source === "gemini" ? "Gemini AI" : "template"}).`, "success");
+      await load();
+    } catch (reason) { toast.push(reason instanceof Error ? reason.message : "Diagram could not be generated.", "error"); }
     finally { setRegenerating(""); }
   }
 
@@ -91,13 +88,8 @@ export function DepartmentRequests({ departments, currentDepartmentCode, isPlatf
   const targetChoices = departments.filter((item) => item.code !== currentDepartmentCode);
   const selectedTemplate = templates.find((item) => item.title === templateTitle);
   return <>
-    <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end"><div><p className="mb-1 text-[10px] font-semibold uppercase tracking-[.14em] text-msi-red">{isPlatformAdmin ? "Company wide" : `${currentDepartmentCode} · ${source}`}</p><h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">Department requests</h1><p className="mt-1 text-sm text-slate-500">Ask DSA to automate your department&apos;s work. Select tools like Google Drive, Excel and email, and a workflow diagram is generated automatically.</p></div>{canCreate && <button className="btn-primary" onClick={() => { setCreating(!creating); setError(""); }}><CirclePlus size={15}/>{creating ? "Close request form" : "Request DSA automation"}</button>}</div>
-    {(notice || error || diagramError) && <div role={error || diagramError ? "alert" : "status"} className={`fixed right-4 top-4 z-[95] flex w-[min(400px,calc(100vw-2rem))] items-start gap-3 border bg-white px-4 py-3 text-sm shadow-xl ${error || diagramError ? "border-rose-200 text-rose-700" : "border-emerald-200 text-emerald-700"}`}>
-      {notice && !error && !diagramError && <Check size={15} className="mt-0.5 shrink-0"/>}
-      <span className="min-w-0 flex-1 leading-5">{error || diagramError || notice}</span>
-      <button type="button" aria-label="Close popup" className="shrink-0" onClick={() => { setError(""); setNotice(""); setDiagramError(""); }}>✕</button>
-    </div>}
-    {creating && <section className="surface mb-4 p-4 sm:p-5">
+    <div className="mb-5 flex flex-col justify-between gap-3 sm:flex-row sm:items-end"><div><p className="mb-1 text-[10px] font-semibold uppercase tracking-[.14em] text-msi-red">{isPlatformAdmin ? "Company wide" : `${currentDepartmentCode} · ${source}`}</p><h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">Department requests</h1><p className="mt-1 text-sm text-slate-500">Ask DSA to automate your department&apos;s work. Select tools like Google Drive, Excel and email, and a workflow diagram is generated automatically.</p></div>{canCreate && <button className="btn-primary" onClick={() => setCreating(!creating)}><CirclePlus size={15}/>{creating ? "Close request form" : "Request DSA automation"}</button>}</div>
+    {creating && <section className="surface anim-fade-up mb-4 p-4 sm:p-5">
       <div className="mb-4"><h2 className="flex items-center gap-2 text-sm font-semibold"><Sparkles size={15} className="text-msi-red"/>Request DSA automation</h2><p className="mt-1 text-[11px] text-slate-500">Your request goes to the DSA admin inbox with notification and email. It is not auto-assigned: the DSA admin reviews it and builds the workflow from the generated diagram.</p></div>
       <div className="mb-4 flex flex-wrap gap-2">{templates.map((template) => <button key={template.title} type="button" onClick={() => chooseTemplate(template)} className={`btn-secondary text-[11px] ${templateTitle === template.title ? "border-msi-red text-msi-red" : ""}`}>{template.title}</button>)}</div>
       <form key={templateTitle || "blank"} onSubmit={submit} className="grid gap-3 sm:grid-cols-2">

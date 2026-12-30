@@ -15,17 +15,18 @@ import {
   type WorkflowNode, type WorkflowNodeConfig, type WorkflowNodeType, type WorkflowRecord, type WorkflowVersion,
 } from "@/lib/workflow-types";
 import { WorkflowExecutionViewer, workflowModuleLabel } from "@/components/workflow-context";
+import { useToastSignal } from "@/components/common/toast-provider";
 
 const TYPE_ICONS: Record<WorkflowNodeType, LucideIcon> = {
-  start: Play, end: Square, user_action: User, department: Building2, approval: ShieldCheck,
+  start: Clock3, end: Square, user_action: User, department: Building2, approval: ShieldCheck,
   rejection: XCircle, condition: GitBranch, branch: Split, parallel: Layers, merge: GitMerge,
   wait_delay: Clock3, notification: Bell, email: Mail, document_upload: Upload,
   document_verification: FileCheck, api_integration: Plug, ai_action: Sparkles,
   data_update: Database, assignment: UserPlus, escalation: TrendingUp,
 };
 
-const NODE_W = 200;
-const NODE_H = 92;
+const NODE_W = 112;
+const NODE_H = 96;
 const MODULE_OPTIONS = [
   { value: "exit", label: "Employee Exit" },
   { value: "department_request", label: "Department Requests" },
@@ -53,6 +54,7 @@ export function WorkflowBuilder({ onToast }: { onToast: (message: string) => voi
   const [workflows, setWorkflows] = useState<WorkflowRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  useToastSignal(error, "error", () => setError(""));
   const [query, setQuery] = useState("");
   const [moduleFilter, setModuleFilter] = useState("all");
   const [activeId, setActiveId] = useState("");
@@ -108,8 +110,6 @@ export function WorkflowBuilder({ onToast }: { onToast: (message: string) => voi
       <button type="button" onClick={() => setCreateOpen(true)} className="btn-primary h-9"><Plus size={14} />New workflow</button>
     </header>
 
-    {error && <div role="alert" className="flex items-center gap-2 border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"><AlertTriangle size={14} />{error}<button type="button" className="ml-auto" onClick={() => setError("")}><X size={13} /></button></div>}
-
     <div className="grid gap-2 sm:grid-cols-4">
       <div className="surface p-3"><span className="text-[9px] uppercase tracking-wide text-slate-400">Workflows</span><b className="mt-1 block text-lg">{workflows.length}</b></div>
       <div className="surface p-3"><span className="text-[9px] uppercase tracking-wide text-slate-400">Published</span><b className="mt-1 block text-lg text-emerald-700">{workflows.filter((item) => item.status === "published").length}</b></div>
@@ -145,8 +145,8 @@ export function WorkflowBuilder({ onToast }: { onToast: (message: string) => voi
       </div>
     </section>
 
-    {createOpen && <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/40 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreateOpen(false); }}>
-      <div role="dialog" aria-modal="true" className="surface w-full max-w-md p-5 shadow-2xl">
+    {createOpen && <div className="anim-backdrop-in fixed inset-0 z-[80] grid place-items-center bg-slate-950/40 p-4 backdrop-blur-[2px]" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCreateOpen(false); }}>
+      <div role="dialog" aria-modal="true" className="surface anim-modal-in w-full max-w-md overflow-hidden shadow-2xl"><div className="h-[2px] w-full bg-[#E21521]"/><div className="p-5">
         <div className="mb-4 flex items-center justify-between"><h2 className="text-sm font-semibold">Create workflow</h2><button type="button" onClick={() => setCreateOpen(false)}><X size={16} /></button></div>
         <label className="field-label">Workflow name<input autoFocus className="field mt-1" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="e.g. Leave approval" /></label>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -154,7 +154,7 @@ export function WorkflowBuilder({ onToast }: { onToast: (message: string) => voi
           <label className="field-label">Department code<input className="field mt-1" value={form.department_code} onChange={(event) => setForm({ ...form, department_code: event.target.value.toUpperCase() })} placeholder="e.g. HRA, FIN, DSA" /></label>
         </div>
         <div className="mt-5 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setCreateOpen(false)}>Cancel</button><button type="button" className="btn-primary" disabled={creating} onClick={() => void createWorkflow()}>{creating ? <LoaderCircle size={13} className="animate-spin" /> : <Plus size={13} />}Create draft</button></div>
-      </div>
+      </div></div>
     </div>}
   </div>;
 }
@@ -264,7 +264,7 @@ function NodeInspector({ node, nodes, onUpdate, onConfig, onPermissions, onConne
       </div>
       <p className="text-[9px] text-slate-400">Or use the round handle on the node and click the target node.</p>
     </div>
-    <button type="button" disabled={node.type === "start"} onClick={onDelete} className="btn-secondary h-8 w-full text-[10px] text-rose-700 disabled:cursor-not-allowed disabled:opacity-40"><Trash2 size={12} />{node.type === "start" ? "Start node is required" : "Remove node"}</button>
+    <button type="button" onClick={onDelete} className="btn-secondary h-8 w-full text-[10px] text-rose-700"><Trash2 size={12} />Delete node</button>
   </div>;
 }
 
@@ -287,7 +287,9 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
   const [testContext, setTestContext] = useState("{}");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  useToastSignal(error, "error", () => setError(""));
   const [publishOpen, setPublishOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState<{ kind: "delete-workflow" } | { kind: "restore-version"; version: WorkflowVersion } | null>(null);
   const [publishNote, setPublishNote] = useState("");
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 40, y: 20 });
@@ -363,11 +365,23 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
   function removeNode(id: string) {
     const node = nodes.find((item) => item.id === id);
     if (!node) return;
-    if (node.type === "start") { onToast("The Start node cannot be removed. Every workflow needs one start."); return; }
     setNodes((current) => current.filter((item) => item.id !== id));
     setEdges((current) => current.filter((edge) => edge.source !== id && edge.target !== id));
+    if (connectingFrom === id) setConnectingFrom("");
     clearSelection();
+    onToast(`${node.title} node removed.`);
   }
+
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      if ((event.key !== "Delete" && event.key !== "Backspace") || target?.closest("input,textarea,select,[contenteditable='true']")) return;
+      if (selectedNodeId) { event.preventDefault(); removeNode(selectedNodeId); }
+      else if (selectedEdgeId) { event.preventDefault(); setEdges((current) => current.filter((edge) => edge.id !== selectedEdgeId)); clearSelection(); }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedNodeId, selectedEdgeId, nodes, edges]);
 
   function connect(sourceId: string, targetId: string) {
     if (!sourceId || !targetId || sourceId === targetId) return;
@@ -413,6 +427,38 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
   function stopCanvasPointer(event: ReactPointerEvent<HTMLDivElement>) {
     if (canvasRef.current?.hasPointerCapture(event.pointerId)) canvasRef.current.releasePointerCapture(event.pointerId);
     dragRef.current = null; panRef.current = null;
+  }
+
+  function zoomAt(nextZoom: number, clientX?: number, clientY?: number) {
+    const canvas = canvasRef.current;
+    if (!canvas) { setZoom(nextZoom); return; }
+    const rect = canvas.getBoundingClientRect();
+    const pointX = clientX === undefined ? rect.width / 2 : clientX - rect.left;
+    const pointY = clientY === undefined ? rect.height / 2 : clientY - rect.top;
+    const ratio = nextZoom / zoom;
+    setPan((current) => ({
+      x: pointX - (pointX - current.x) * ratio,
+      y: pointY - (pointY - current.y) * ratio,
+    }));
+    setZoom(nextZoom);
+  }
+
+  function fitCanvas() {
+    const canvas = canvasRef.current;
+    if (!canvas || !nodes.length) { setZoom(1); setPan({ x: 40, y: 20 }); return; }
+    const left = Math.min(...nodes.map((node) => node.x));
+    const top = Math.min(...nodes.map((node) => node.y));
+    const right = Math.max(...nodes.map((node) => node.x + NODE_W));
+    const bottom = Math.max(...nodes.map((node) => node.y + NODE_H + 58));
+    const width = Math.max(1, right - left);
+    const height = Math.max(1, bottom - top);
+    const padding = 84;
+    const nextZoom = Math.max(0.35, Math.min(1.6, (canvas.clientWidth - padding * 2) / width, (canvas.clientHeight - padding * 2) / height));
+    setZoom(nextZoom);
+    setPan({
+      x: (canvas.clientWidth - width * nextZoom) / 2 - left * nextZoom,
+      y: (canvas.clientHeight - height * nextZoom) / 2 - top * nextZoom,
+    });
   }
 
   async function saveDraft() {
@@ -479,7 +525,6 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
   }
 
   async function deleteWorkflow() {
-    if (!window.confirm("Delete this workflow and all its versions and executions? This cannot be undone.")) return;
     setBusy("delete");
     try {
       await api(`/api/workflows/${workflowId}`, { method: "DELETE" });
@@ -517,7 +562,10 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
   }
 
   function restoreVersion(version: WorkflowVersion) {
-    if (!window.confirm(`Load version ${version.version} into the editor? Save as draft to keep it.`)) return;
+    setConfirmation({ kind: "restore-version", version });
+  }
+
+  function applyVersion(version: WorkflowVersion) {
     setNodes(version.definition.nodes);
     setEdges(version.definition.edges);
     clearSelection();
@@ -530,10 +578,10 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
     const paths = edges.map((edge) => {
       const from = nodes.find((node) => node.id === edge.source); const to = nodes.find((node) => node.id === edge.target);
       if (!from || !to) return "";
-      const x1 = from.x + NODE_W; const y1 = from.y + NODE_H / 2; const x2 = to.x; const y2 = to.y + NODE_H / 2;
+      const x1 = from.x + NODE_W - 8; const y1 = from.y + NODE_H / 2; const x2 = to.x + 8; const y2 = to.y + NODE_H / 2;
       return `<path d="M${x1} ${y1} C${x1 + 40} ${y1},${x2 - 40} ${y2},${x2} ${y2}" fill="none" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/><text x="${(x1 + x2) / 2}" y="${(y1 + y2) / 2 - 6}" text-anchor="middle" font-size="11" fill="#64748b">${escape(edge.label || "")}</text>`;
     }).join("");
-    const cards = nodes.map((node) => `<g><rect x="${node.x}" y="${node.y}" width="${NODE_W}" height="${NODE_H}" rx="10" fill="#fff" stroke="${node.type === "start" ? "#ef4444" : node.type === "end" ? "#0d9488" : "#cbd5e1"}" stroke-width="2"/><text x="${node.x + 14}" y="${node.y + 26}" font-size="10" fill="#64748b">${escape(nodeTypeLabel(node.type).toUpperCase())}</text><text x="${node.x + 14}" y="${node.y + 50}" font-size="13" font-weight="700" fill="#0f172a">${escape(node.title)}</text><text x="${node.x + 14}" y="${node.y + 72}" font-size="10" fill="#64748b">${escape(node.config.owner || node.config.role || node.config.department || "")}</text></g>`).join("");
+    const cards = nodes.map((node) => `<g><rect x="${node.x + 8}" y="${node.y}" width="96" height="96" rx="14" fill="#f3f4f6" stroke="#e5e7eb"/><text x="${node.x + NODE_W / 2}" y="${node.y + 124}" text-anchor="middle" font-size="13" font-weight="600" fill="#1f2937">${escape(node.title)}</text><text x="${node.x + NODE_W / 2}" y="${node.y + 141}" text-anchor="middle" font-size="10" fill="#64748b">${escape(node.config.owner || node.config.role || node.config.department || "")}</text></g>`).join("");
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${world.width}" height="${world.height}" viewBox="0 0 ${world.width} ${world.height}"><defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#94a3b8"/></marker></defs><rect width="100%" height="100%" fill="#f8fafc"/><text x="24" y="30" font-family="Arial" font-size="18" font-weight="700" fill="#0f172a">${escape(name || "Workflow")}</text>${paths}${cards}</svg>`;
     const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
     const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${(name || "workflow").replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.svg`; anchor.click(); URL.revokeObjectURL(url);
@@ -546,7 +594,7 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
   }
 
   if (!workflow) {
-    return <div className="flex min-h-[400px] items-center justify-center text-xs text-slate-500">{error || "Loading workflow…"}{error && <button type="button" className="ml-2 text-[#E21521] underline" onClick={onBack}>Back</button>}</div>;
+    return <div className="flex min-h-[400px] items-center justify-center text-xs text-slate-500">{error ? "Workflow could not be opened." : "Loading workflow…"}<button type="button" className="ml-2 text-[#E21521] underline" onClick={onBack}>Back</button></div>;
   }
 
   const errors = issues.filter((issue) => issue.level === "error");
@@ -566,15 +614,13 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
       <div className="flex flex-wrap items-center gap-1.5">
         <button type="button" onClick={() => void openPanel("versions")} className="btn-secondary h-8 text-[10px]"><History size={13} />Versions <span className="text-slate-400">{versions.length || ""}</span></button>
         <button type="button" onClick={downloadDiagram} className="btn-secondary h-8 text-[10px]"><Download size={13} />Diagram</button>
-        <button type="button" onClick={deleteWorkflow} disabled={busy === "delete"} className="btn-secondary h-8 text-[10px] text-rose-700"><Trash2 size={13} />Delete</button>
+        <button type="button" onClick={() => setConfirmation({ kind: "delete-workflow" })} disabled={busy === "delete"} className="btn-secondary h-8 text-[10px] text-rose-700"><Trash2 size={13} />Delete workflow</button>
         <button type="button" onClick={() => void saveDraft()} disabled={busy === "save"} className="btn-secondary h-8 text-[10px]">{busy === "save" ? <LoaderCircle size={13} className="animate-spin" /> : <Save size={13} />}Save draft</button>
         <button type="button" onClick={() => void runTest()} disabled={busy === "test"} className="btn-secondary h-8 text-[10px]">{busy === "test" ? <LoaderCircle size={13} className="animate-spin" /> : <Play size={13} />}Test run</button>
-        <button type="button" onClick={() => setPublishOpen(true)} className="btn-primary h-8 text-[10px]"><Send size={13} />Publish</button>
+        <button type="button" onClick={() => { if (errors.length > 0) { setError(`${errors.length} validation error(s) must be fixed before publishing: ${errors[0].message}`); setPanel("validation"); return; } setPublishOpen(true); }} className="btn-primary h-8 text-[10px]"><Send size={13} />Publish</button>
         {workflow.status === "published" && <button type="button" onClick={() => void toggleActive()} disabled={busy === "active"} className="btn-secondary h-8 text-[10px]">{workflow.is_active ? "Deactivate" : "Activate"}</button>}
       </div>
     </div>
-
-    {error && <div role="alert" className="flex items-center gap-2 border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"><AlertTriangle size={14} />{error}<button type="button" className="ml-auto" onClick={() => setError("")}><X size={13} /></button></div>}
 
     <div ref={editorRef} className="surface flex min-h-[640px] flex-1 flex-col overflow-hidden">
       <div className="grid min-h-0 flex-1 lg:grid-cols-[210px_minmax(0,1fr)_300px]">
@@ -598,10 +644,10 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
 
         <div className="relative min-h-[480px]">
           <div className="absolute left-2 top-2 z-20 flex items-center gap-1">
-            <button type="button" title="Zoom out" onClick={() => setZoom((value) => Math.max(0.4, value - 0.1))} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><span className="text-xs">−</span></button>
+            <button type="button" title="Zoom out" onClick={() => zoomAt(Math.max(0.35, zoom / 1.12))} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><span className="text-xs">−</span></button>
             <span className="border border-slate-200 bg-white px-1.5 py-1 text-[9px] text-slate-500">{Math.round(zoom * 100)}%</span>
-            <button type="button" title="Zoom in" onClick={() => setZoom((value) => Math.min(1.6, value + 0.1))} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><Plus size={12} /></button>
-            <button type="button" title="Fit view" onClick={() => { setZoom(1); setPan({ x: 40, y: 20 }); }} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><RotateCcw size={12} /></button>
+            <button type="button" title="Zoom in" onClick={() => zoomAt(Math.min(1.8, zoom * 1.12))} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><Plus size={12} /></button>
+            <button type="button" title="Fit workflow to canvas" onClick={fitCanvas} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><RotateCcw size={12} /></button>
             <button type="button" title="Arrange nodes" onClick={autoArrange} className="h-7 border border-slate-200 bg-white px-2 text-[9px] text-slate-600">Arrange</button>
             <button type="button" title="Fullscreen" onClick={() => { if (document.fullscreenElement) void document.exitFullscreen(); else void editorRef.current?.requestFullscreen(); }} className="grid h-7 w-7 place-items-center border border-slate-200 bg-white text-slate-600"><Maximize2 size={12} /></button>
           </div>
@@ -609,28 +655,24 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
 
           <div ref={canvasRef} className="workflow-canvas relative h-full min-h-[480px] w-full touch-none select-none overflow-hidden"
             onPointerDown={handleCanvasPointerDown} onPointerMove={handleCanvasPointerMove} onPointerUp={stopCanvasPointer} onPointerCancel={stopCanvasPointer}
-            onWheel={(event) => { event.preventDefault(); setZoom((value) => Math.max(0.4, Math.min(1.6, value + (event.deltaY > 0 ? -0.08 : 0.08)))); }}
+            onWheel={(event) => { event.preventDefault(); const next = Math.max(0.35, Math.min(1.8, zoom * Math.exp(-event.deltaY * 0.0014))); zoomAt(next, event.clientX, event.clientY); }}
             onClick={(event) => { if (event.target === event.currentTarget) { clearSelection(); setConnectingFrom(""); } }}>
             <div className="absolute left-0 top-0" style={{ width: world.width, height: world.height, transform: `translate(${pan.x}px,${pan.y}px) scale(${zoom})`, transformOrigin: "0 0" }}>
               <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={world.width} height={world.height} aria-label="Workflow connections">
-                <defs><marker id="builder-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#94a3b8" /></marker></defs>
                 {edges.map((edge) => {
                   const from = nodes.find((node) => node.id === edge.source); const to = nodes.find((node) => node.id === edge.target);
                   if (!from || !to) return null;
                   const reverse = to.x + NODE_W / 2 < from.x + NODE_W / 2;
-                  const x1 = reverse ? from.x : from.x + NODE_W; const y1 = from.y + NODE_H / 2;
-                  const x2 = reverse ? to.x + NODE_W : to.x; const y2 = to.y + NODE_H / 2;
+                  const x1 = reverse ? from.x + 8 : from.x + NODE_W - 8; const y1 = from.y + NODE_H / 2;
+                  const x2 = reverse ? to.x + NODE_W - 8 : to.x + 8; const y2 = to.y + NODE_H / 2;
                   const curve = Math.max(40, Math.abs(x2 - x1) * 0.45);
                   const dir = reverse ? -1 : 1;
                   const path = `M ${x1} ${y1} C ${x1 + dir * curve} ${y1}, ${x2 - dir * curve} ${y2}, ${x2} ${y2}`;
                   const active = selectedEdgeId === edge.id;
                   return <g key={edge.id} className="pointer-events-auto cursor-pointer" onClick={(event) => { event.stopPropagation(); clearSelection(); setSelectedEdgeId(edge.id); }}>
-                    <path d={path} fill="none" stroke={active ? "#E21521" : "#8b99ab"} strokeWidth={active ? "2.6" : "2"} markerEnd="url(#builder-arrow)" />
+                    <path d={path} fill="none" stroke={active ? "#E21521" : "#d0d0d0"} strokeWidth={active ? "2.6" : "2.4"} />
                     <path d={path} fill="none" stroke="transparent" strokeWidth="16" />
-                    <g transform={`translate(${(x1 + x2) / 2 - 36},${(y1 + y2) / 2 - 11})`}>
-                      <rect width="72" height="19" rx="3" fill="#ffffff" stroke={active ? "#E21521" : "#d7dee8"} />
-                      <text x="36" y="13" textAnchor="middle" fontSize="9" fill="#64748b">{(edge.label || "Next").slice(0, 12)}</text>
-                    </g>
+                    {edge.label && edge.label !== "Next" && <g transform={`translate(${(x1 + x2) / 2 - 36},${(y1 + y2) / 2 - 11})`}><rect width="72" height="19" rx="3" fill="#ffffff" stroke={active ? "#E21521" : "#d7dee8"} /><text x="36" y="13" textAnchor="middle" fontSize="9" fill="#64748b">{edge.label.slice(0, 12)}</text></g>}
                   </g>;
                 })}
               </svg>
@@ -639,21 +681,17 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
                 const status = nodeStates[node.id]?.status || "idle";
                 const active = selectedNodeId === node.id;
                 return <article key={node.id} data-node-id={node.id} onClick={(event) => { event.stopPropagation(); if (connectingFrom && connectingFrom !== node.id) connect(connectingFrom, node.id); else { setSelectedNodeId(node.id); setSelectedEdgeId(""); } }}
-                  className={`absolute cursor-move border-2 bg-white p-2 shadow-sm transition hover:shadow-md ${active ? "border-[#E21521] ring-2 ring-[#E21521]/20" : status === "success" ? "border-emerald-300" : status === "failed" ? "border-rose-400" : status === "waiting" ? "border-amber-300" : "border-slate-200"}`}
-                  style={{ left: node.x, top: node.y, width: NODE_W, height: NODE_H }}>
-                  <div className="flex items-center gap-1.5">
-                    <span className={`grid h-6 w-6 shrink-0 place-items-center rounded border ${node.type === "start" ? "border-rose-200 bg-rose-50 text-rose-600" : node.type === "end" ? "border-teal-200 bg-teal-50 text-teal-700" : node.type === "approval" ? "border-amber-200 bg-amber-50 text-amber-700" : node.type === "condition" || node.type === "branch" ? "border-violet-200 bg-violet-50 text-violet-700" : "border-blue-200 bg-blue-50 text-blue-700"}`}><Icon size={13} /></span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[7px] font-bold uppercase tracking-wider text-slate-400">{nodeTypeLabel(node.type)}</span>
-                      <b className="block truncate text-[10px] text-slate-800">{node.title}</b>
-                    </span>
+                  className="absolute cursor-move bg-transparent text-center"
+                  style={{ left: node.x, top: node.y, width: NODE_W, height: NODE_H + 58 }}>
+                  <div className={`relative mx-auto grid h-24 w-24 place-items-center rounded-2xl bg-[#f1f2f3] transition-shadow ${active ? "ring-2 ring-[#E21521] shadow-lg" : "shadow-sm hover:shadow-md"}`}>
+                    <Icon size={38} strokeWidth={1.8} className={node.type === "start" ? "text-[#202124]" : node.type === "end" ? "text-teal-700" : node.type === "approval" ? "text-amber-700" : node.type === "condition" || node.type === "branch" ? "text-violet-700" : "text-[#202124]"} />
+                    {status !== "idle" && <span className={`absolute -right-2 -top-2 rounded-full px-2 py-0.5 text-[8px] font-semibold text-white ${status === "success" ? "bg-emerald-500" : status === "failed" ? "bg-rose-600" : status === "waiting" ? "bg-amber-500" : status === "running" ? "bg-blue-600" : "bg-slate-500"}`}>{status}</span>}
+                    <button type="button" aria-label={`Connect from ${node.title}`} title="Start a connection from this node" onClick={(event) => { event.stopPropagation(); setSelectedNodeId(node.id); setSelectedEdgeId(""); setConnectingFrom((current) => current === node.id ? "" : node.id); }}
+                      className={`absolute -right-[7px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full border-2 border-white shadow ${connectingFrom === node.id ? "bg-[#E21521]" : "bg-[#666] hover:bg-[#E21521]"}`} />
+                    <span className="absolute -left-[7px] top-1/2 h-3.5 w-3.5 -translate-y-1/2 rounded-full border-2 border-white bg-[#666] shadow" />
                   </div>
-                  <p className="mt-1 truncate text-[8px] text-slate-500">{node.config.owner || node.config.role || node.config.department || node.description}</p>
-                  {status !== "idle" && <span className={`absolute -right-1.5 -top-1.5 rounded px-1 py-0.5 text-[7px] font-semibold text-white ${status === "success" ? "bg-emerald-500" : status === "failed" ? "bg-rose-600" : status === "waiting" ? "bg-amber-500" : status === "running" ? "bg-blue-600" : "bg-slate-400"}`}>{status}</span>}
-                  {nodes.some((item) => item.type === "start" && item.id === node.id) && null}
-                  <button type="button" aria-label={`Connect from ${node.title}`} title="Start a connection from this node" onClick={(event) => { event.stopPropagation(); setSelectedNodeId(node.id); setSelectedEdgeId(""); setConnectingFrom((current) => current === node.id ? "" : node.id); }}
-                    className={`absolute -right-2 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white shadow ${connectingFrom === node.id ? "bg-[#E21521]" : "bg-slate-400 hover:bg-[#E21521]"}`} />
-                  <span className="absolute -left-2 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 border-white bg-slate-300 shadow" />
+                  <b className="mt-2 block break-words text-[12px] font-medium leading-4 text-[#202124]">{node.title}</b>
+                  <span className="mt-0.5 block truncate text-[10px] text-slate-500">{node.config.owner || node.config.role || node.config.department || nodeTypeLabel(node.type)}</span>
                 </article>;
               })}
             </div>
@@ -720,14 +758,20 @@ function WorkflowEditor({ workflowId, onBack, onToast }: { workflowId: string; o
       </div>
     </div>
 
-    {publishOpen && <div className="fixed inset-0 z-[80] grid place-items-center bg-slate-950/40 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishOpen(false); }}>
-      <div role="dialog" aria-modal="true" className="surface w-full max-w-md p-5 shadow-2xl">
+    {publishOpen && <div className="anim-backdrop-in fixed inset-0 z-[80] grid place-items-center bg-slate-950/40 p-4 backdrop-blur-[2px]" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setPublishOpen(false); }}>
+      <div role="dialog" aria-modal="true" className="surface anim-modal-in w-full max-w-md overflow-hidden shadow-2xl"><div className="h-[2px] w-full bg-[#E21521]"/><div className="p-5">
         <div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-semibold">Publish workflow</h2><button type="button" onClick={() => setPublishOpen(false)}><X size={16} /></button></div>
         <p className="text-[10px] leading-4 text-slate-500">Publishing creates an immutable version. Running executions keep the version they started with, so they are not changed by this publish.</p>
-        {errors.length > 0 && <p className="mt-2 border border-rose-200 bg-rose-50 p-2 text-[10px] text-rose-700">{errors.length} validation error(s) must be fixed before publishing: {errors[0].message}</p>}
         <label className="field-label mt-3">Change note<input autoFocus className="field mt-1" value={publishNote} onChange={(event) => setPublishNote(event.target.value)} placeholder="What changed?" /></label>
         <div className="mt-4 flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={() => setPublishOpen(false)}>Cancel</button><button type="button" className="btn-primary" disabled={busy === "publish" || errors.length > 0} onClick={() => void publish()}>{busy === "publish" ? <LoaderCircle size={13} className="animate-spin" /> : <Send size={13} />}Publish version</button></div>
-      </div>
+      </div></div>
+    </div>}
+    {confirmation && <div className="anim-backdrop-in fixed inset-0 z-[90] grid place-items-center bg-slate-950/40 p-4 backdrop-blur-[2px]" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setConfirmation(null); }}>
+      <section role="dialog" aria-modal="true" aria-labelledby="workflow-confirm-title" className="surface anim-modal-in w-full max-w-md overflow-hidden shadow-2xl"><div className="h-[2px] w-full bg-[#E21521]"/><div className="p-5">
+        <h2 id="workflow-confirm-title" className="text-sm font-semibold">{confirmation.kind === "delete-workflow" ? "Delete workflow?" : `Load version ${confirmation.version.version}?`}</h2>
+        <p className="mt-2 text-xs leading-5 text-slate-500">{confirmation.kind === "delete-workflow" ? "This removes the workflow, its versions, and its execution history." : "This replaces the current editor contents. Save as a draft to keep the restored version."}</p>
+        <div className="mt-5 flex justify-end gap-2"><button type="button" className="btn-secondary h-8 text-[10px]" onClick={() => setConfirmation(null)}>Cancel</button><button type="button" className={`h-8 px-3 text-[10px] font-medium text-white ${confirmation.kind === "delete-workflow" ? "bg-rose-700 hover:bg-rose-800" : "bg-[#b81720] hover:bg-[#94111a]"}`} onClick={() => { const action = confirmation; setConfirmation(null); if (action.kind === "delete-workflow") void deleteWorkflow(); else applyVersion(action.version); }}>{confirmation.kind === "delete-workflow" ? "Delete workflow" : "Load version"}</button></div>
+      </div></section>
     </div>}
   </div>;
 }

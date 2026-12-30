@@ -3,20 +3,20 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { Download, FileText, RefreshCw } from "lucide-react";
+import { useToast } from "@/components/common/toast-provider";
 
 type CaseInfo = { reference: string; employee_name: string; employee_code: string; department: string; designation: string; status: string };
 
 export default function ExitDocumentViewPage() {
   const params = useParams<{ reference: string }>();
+  const toast = useToast();
   const reference = decodeURIComponent(String(params?.reference || ""));
   const [info, setInfo] = useState<CaseInfo | null>(null);
   const [pdfUrl, setPdfUrl] = useState("");
-  const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
   async function load() {
     setLoading(true);
-    setError("");
     try {
       const metaResponse = await fetch(`/api/exit/cases/${encodeURIComponent(reference)}`, { cache: "no-store" });
       const meta = await metaResponse.json().catch(() => null) as (CaseInfo & { error?: string }) | null;
@@ -33,7 +33,7 @@ export default function ExitDocumentViewPage() {
         return URL.createObjectURL(blob);
       });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The document could not be loaded.");
+      toast.push(caught instanceof Error ? caught.message : "The document could not be loaded.", "error");
     } finally {
       setLoading(false);
     }
@@ -60,7 +60,6 @@ export default function ExitDocumentViewPage() {
           <a className="btn-secondary h-9 text-[11px]" href={`/api/exit/cases/${encodeURIComponent(reference)}/document.docx`}><Download size={13} />Download DOCX</a>
         </div>
       </div>
-      {error && <div role="alert" className="fixed right-4 top-4 z-[90] flex w-[min(400px,calc(100vw-2rem))] items-start gap-3 border border-rose-200 bg-white px-4 py-3 text-sm text-rose-700 shadow-xl"><span className="min-w-0 flex-1">{error}</span><button type="button" onClick={() => setError("")} className="shrink-0">✕</button></div>}
       <section className="surface overflow-hidden">
         <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3 text-xs text-slate-600"><FileText size={14} className="text-msi-red" />Exit &amp; No Dues form · Duties Handover · Asset Handover (same official layout)</div>
         {loading && !pdfUrl ? <div className="grid h-[70vh] place-items-center text-xs text-slate-400">Generating document…</div> : pdfUrl ? <iframe title={`Exit document ${reference}`} src={pdfUrl} className="h-[78vh] w-full bg-slate-100" /> : <div className="grid h-[40vh] place-items-center text-xs text-slate-400">Document preview is not available.</div>}

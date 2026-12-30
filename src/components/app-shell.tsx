@@ -8,10 +8,13 @@ import { departmentModules } from "@/modules/departments";
 import type { DepartmentModule } from "@/modules/departments/types";
 import type { WorkItem } from "@/lib/types";
 import { DepartmentWorkspace } from "@/components/common/department-workspace";
+import { BrandLogo } from "@/components/common/brand-logo";
+import { ThemeToggle } from "@/components/common/theme-toggle";
+import { useToast } from "@/components/common/toast-provider";
+import { PriorityLabel, StatusBadge } from "@/components/common/status-badge";
 import { UserAccessPanel } from "@/components/user-access-panel";
 import { DepartmentRequests } from "@/components/department-requests";
 import { ProfilePage } from "@/components/profile-page";
-import { PageTransitionLoader } from "@/components/common/page-transition-loader";
 import { ExitProcessWorkspace } from "@/components/exit-process-workspace";
 import { useSystemTheme } from "@/lib/use-system-theme";
 import { defaultWorkspaceTabs, filterWorkspaceTabsForRole, visibleWorkspaceTabs, workspacePath, type ExitView, type WorkspaceTab } from "@/lib/workspace-navigation";
@@ -31,6 +34,9 @@ const statusMap: Record<string, WorkItem["status"]> = {
 
 export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = false, initialTab = null, activeTabId = "", reservedView = null, navigationTabs = [] }: { user: User; initialDepartmentCode?: string; assignedOnly?: boolean; initialTab?: WorkspaceTab | null; activeTabId?: string; reservedView?: "requests" | "people" | "profile" | "platform" | null; navigationTabs?: WorkspaceTab[] }) {
   const router = useRouter();
+  const toast = useToast();
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const headerMenusRef = useRef<HTMLDivElement | null>(null);
   const isAdmin = user.permissions.includes("platform.manage");
   const initialDepartment = initialDepartmentCode.toUpperCase();
   const theme = useSystemTheme();
@@ -41,8 +47,8 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
   const [departments, setDepartments] = useState<Department[]>(departmentModules);
   const [tasks, setTasks] = useState<WorkItem[]>([]);
   const [requests, setRequests] = useState<any[]>([]);
+  const [selectedTask, setSelectedTask] = useState<WorkItem | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const [mobile, setMobile] = useState(false);
   const [create, setCreate] = useState(false);
   const [query, setQuery] = useState("");
@@ -50,6 +56,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
   const [profileOpen, setProfileOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [workspaceTabs, setWorkspaceTabs] = useState<WorkspaceTab[]>(navigationTabs);
+  const navigationTabsKey = JSON.stringify(navigationTabs);
   const [customTab, setCustomTab] = useState<WorkspaceTab | null>(null);
   const [hoveredWorkspaceId, setHoveredWorkspaceId] = useState<string | null>(null);
   const [workspaceFlyoutPosition, setWorkspaceFlyoutPosition] = useState({ left: 84, top: 100 });
@@ -70,6 +77,32 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
   useEffect(() => {
     if (pinReady) localStorage.setItem("msi-sidebar-mode", pinMode);
   }, [pinReady, pinMode]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (event.key === "Escape") {
+        setNotificationsOpen(false);
+        setProfileOpen(false);
+        setCreate(false);
+        setSelectedTask(null);
+      }
+    };
+    const onPointerDown = (event: MouseEvent) => {
+      if (headerMenusRef.current && !headerMenusRef.current.contains(event.target as Node)) {
+        setNotificationsOpen(false);
+        setProfileOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
+  }, []);
 
   useEffect(() => {
     if (!isAdmin && (exitView === "workflow" || exitView === "control")) setExitView("cases");
@@ -102,17 +135,21 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
   useEffect(() => {
     let cancelled = false;
     const hideAdminTabs = (tabs: WorkspaceTab[]) => isAdmin ? tabs : tabs.filter((tab) => tab.exitView !== "workflow" && tab.exitView !== "control");
-    const seeded = hideAdminTabs(visibleWorkspaceTabs(navigationTabs.length ? navigationTabs : defaultWorkspaceTabs(department.code, department.name), user.role, department.code, { isPlatformAdmin: isAdmin }));
-    setWorkspaceTabs(seeded);
+    const providedTabs = JSON.parse(navigationTabsKey) as WorkspaceTab[];
+    const seeded = hideAdminTabs(visibleWorkspaceTabs(providedTabs.length ? providedTabs : defaultWorkspaceTabs(department.code, department.name), user.role, department.code, { isPlatformAdmin: isAdmin }));
+    setWorkspaceTabs((current) => JSON.stringify(current) === JSON.stringify(seeded) ? current : seeded);
     fetch(`/api/workspace-navigation?department=${encodeURIComponent(department.code)}`, { cache: "no-store" })
       .then(async (response) => {
         if (!response.ok || cancelled) return;
         const tabs = await response.json() as WorkspaceTab[];
-        if (!cancelled && Array.isArray(tabs) && tabs.length) setWorkspaceTabs(hideAdminTabs(tabs));
+        if (!cancelled && Array.isArray(tabs) && tabs.length) {
+          const nextTabs = hideAdminTabs(tabs);
+          setWorkspaceTabs((current) => JSON.stringify(current) === JSON.stringify(nextTabs) ? current : nextTabs);
+        }
       })
       .catch(() => undefined);
     return () => { cancelled = true; };
-  }, [department.code, department.name, isAdmin, navigationTabs, user.role]);
+  }, [department.code, department.name, isAdmin, navigationTabsKey, user.role]);
 
   useEffect(() => {
     void fetch("/api/platform/departments")
@@ -126,8 +163,8 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
   }, []);
 
   useEffect(() => {
-    void loadWork();
-    void loadRequests();
+    if (view === "overview" || view === "work" || view === "custom") void loadWork();
+    if (view === "overview" || view === "custom") void loadRequests();
   }, [view, department.code]);
 
   async function loadWork() {
@@ -165,7 +202,6 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
   async function createTask(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
-    setError("");
     const d = new FormData(e.currentTarget);
     try {
       const r = await fetch(`/api/departments/${department.code}/work`, {
@@ -182,22 +218,29 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
       const data = await r.json();
       if (!r.ok) throw new Error(data.error || "Could not create work item.");
       setCreate(false);
+      toast.push(`Work item "${String(d.get("title") || "")}" created.`, "success");
       await loadWork();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not create work item.");
+      toast.push(e instanceof Error ? e.message : "Could not create work item.", "error");
     } finally {
       setBusy(false);
     }
   }
 
+  const todayIso = new Date().toISOString().slice(0, 10);
   const visible = useMemo(
     () =>
-      tasks.filter(
-        (t) =>
-          `${t.reference} ${t.title} ${t.category} ${t.owner}`.toLowerCase().includes(query.toLowerCase()) &&
-          (filter === "All work" || (filter === "Completed" ? t.status === "Completed" : filter === "Needs review" ? t.status === "Pending review" : true)),
-      ),
-    [tasks, query, filter],
+      tasks.filter((t) => {
+        const matchesQuery = `${t.reference} ${t.title} ${t.category} ${t.owner}`.toLowerCase().includes(query.toLowerCase());
+        if (!matchesQuery) return false;
+        if (filter === "All work") return true;
+        if (filter === "Completed") return t.status === "Completed";
+        if (filter === "Needs review") return t.status === "Pending review" || t.reviewRequired;
+        if (filter === "Due soon") return Boolean(t.dueDate && t.dueDate >= todayIso && t.status !== "Completed");
+        if (filter === "Overdue") return Boolean(t.dueDate && t.dueDate < todayIso && t.status !== "Completed");
+        return true;
+      }),
+    [tasks, query, filter, todayIso],
   );
 
   const nav = [
@@ -288,8 +331,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
   const accountRoleLabel = user.role.replaceAll("_", " ");
 
   return (
-    <div data-theme={theme} className="min-h-screen bg-msi-canvas text-msi-ink">
-      <PageTransitionLoader key={view} />
+    <div className="min-h-screen bg-msi-canvas text-msi-ink">
 
       {/* Sidebar */}
       <aside
@@ -303,13 +345,13 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
           mobile ? "translate-x-0" : "-translate-x-full lg:translate-x-0"
         }`}
       >
-        <div className={`flex h-[74px] shrink-0 items-center overflow-hidden bg-white ${collapsed ? "justify-center px-2" : "px-3"}`}>
-          <img
-            src={collapsed ? (theme === "dark" ? "/brand/variation-2b.png" : "/brand/mark.png") : theme === "dark" ? "/brand/variation-2b.png" : "/brand/variation-2a.png"}
-            alt="Mahavir Shree International"
-            className={collapsed ? `h-10 w-10 shrink-0 ${theme === "dark" ? "object-cover object-left" : "object-contain"}` : "h-auto max-h-14 w-[205px] shrink-0 object-contain"}
-          />
-          <button onClick={() => setMobile(false)} className="ml-auto lg:hidden">
+        <div className={`flex h-[70px] shrink-0 items-center overflow-hidden border-b border-slate-100 bg-white ${collapsed ? "justify-center px-2" : "px-4"}`}>
+          {collapsed ? (
+            <BrandLogo variant="mark" markClassName="h-9 w-9" />
+          ) : (
+            <BrandLogo variant="full" className="w-[196px]" />
+          )}
+          <button onClick={() => setMobile(false)} aria-label="Close navigation" className="ml-auto grid h-8 w-8 place-items-center text-slate-500 hover:bg-slate-50 lg:hidden">
             <X size={18} />
           </button>
         </div>
@@ -353,7 +395,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
                   <section
                     role="menu"
                     aria-label={`${mainTab.label} tabs`}
-                    className="hidden lg:block fixed z-[55] w-56 rounded-lg border border-slate-200 bg-white p-2 shadow-xl"
+                    className="anim-popover-in fixed z-[55] hidden w-56 rounded-lg border border-slate-200 bg-white p-2 shadow-xl lg:block"
                     style={workspaceFlyoutPosition}
                     onMouseEnter={() => keepWorkspaceFlyoutOpen(mainTab.id)}
                     onMouseLeave={scheduleWorkspaceFlyoutClose}
@@ -445,16 +487,18 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
             <div className="relative ml-1 hidden w-[min(31vw,320px)] md:block">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
+                ref={searchInputRef}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search tasks, requests, users…"
-                className="h-8 w-full border border-slate-200 bg-slate-50 pl-9 pr-12 text-[10px] outline-none focus:border-slate-400 focus:bg-white"
+                className="h-8 w-full border border-slate-200 bg-slate-50 pl-9 pr-12 text-[11px] outline-none focus:border-slate-400 focus:bg-white"
               />
               <kbd className="absolute right-2 top-1/2 -translate-y-1/2 border border-slate-200 bg-white px-1.5 py-0.5 text-[8px] text-slate-400">⌘ K</kbd>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div ref={headerMenusRef} className="flex shrink-0 items-center gap-1.5">
+            <ThemeToggle />
             {/* Notification Bell Dropdown */}
             <div className="relative">
               <button
@@ -466,11 +510,11 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
                 className="relative grid h-8 w-8 place-items-center rounded text-slate-500 hover:bg-slate-50"
               >
                 <Bell size={16} />
-                <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#d71920]" />
+                {requests.length > 0 && <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-[#d71920]" />}
               </button>
 
               {notificationsOpen && (
-                <div className="absolute right-0 top-10 z-50 w-[310px] border border-slate-200 bg-white shadow-xl">
+                <div className="anim-popover-in absolute right-0 top-10 z-50 w-[310px] border border-slate-200 bg-white shadow-xl">
                   <div className="flex items-center justify-between border-b p-3">
                     <b className="text-xs font-semibold text-slate-900">Notifications</b>
                     <button className="text-[9px] font-medium text-[#d71920] hover:underline" onClick={() => setNotificationsOpen(false)}>
@@ -524,7 +568,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
               </button>
 
               {profileOpen && (
-                <div className="absolute right-0 top-10 z-50 w-56 border border-slate-200 bg-white p-3 shadow-lg">
+                <div className="anim-popover-in absolute right-0 top-10 z-50 w-56 border border-slate-200 bg-white p-3 shadow-xl">
                   <div className="border-b border-slate-100 pb-3">
                     <b className="block text-xs text-slate-900">{user.name}</b>
                     <span className="mt-1 block break-all text-[9px] text-slate-500">{user.email}</span>
@@ -556,83 +600,96 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
 
         {/* Workspace Body */}
         <main className="mx-auto max-w-[1500px] px-4 py-6 sm:px-7">
-          {error && <p role="alert" className="mb-4 border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">{error}</p>}
-
           {view === "overview" && (
-            <>
+            <div className="anim-fade-up">
               <div className="mb-5">
-                <p className="text-[10px] font-semibold uppercase tracking-widest text-msi-red">{isAdmin ? "Company operations" : `${department.code} · ${department.area}`}</p>
-                <h1 className="mt-1 text-2xl font-semibold">{isAdmin ? "Company dashboard" : `${department.name} dashboard`}</h1>
+                <p className="text-[10px] font-semibold uppercase tracking-[.16em] text-msi-red">{isAdmin ? "Company operations" : `${department.code} · ${department.area}`}</p>
+                <h1 className="mt-1 text-2xl font-semibold tracking-tight text-slate-900">{isAdmin ? "Company dashboard" : `${department.name} dashboard`}</h1>
                 <p className="mt-1 text-sm text-slate-500">{isAdmin ? "Platform administration and requests across MSI." : `Your ${department.name} work and department requests.`}</p>
               </div>
 
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <article className="surface p-4">
-                  <Building2 />
-                  <b className="mt-3 block text-2xl">{isAdmin ? departments.length : tasks.length}</b>
-                  <span className="text-xs text-slate-500">{isAdmin ? "Departments" : "Department work items"}</span>
+              <div className="anim-stagger grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                <article className="surface p-4 transition hover:-translate-y-0.5 hover:shadow-md">
+                  <span className="grid h-9 w-9 place-items-center bg-slate-100 text-slate-700"><Building2 size={17} /></span>
+                  <b className="mt-4 block text-2xl font-semibold leading-none text-slate-900">{isAdmin ? departments.length : tasks.length}</b>
+                  <span className="mt-2 block text-[11px] font-medium text-slate-500">{isAdmin ? "Departments" : "Department work items"}</span>
                 </article>
-                <article className="surface p-4">
-                  <Workflow />
-                  <b className="mt-3 block text-2xl">{requests.length}</b>
-                  <span className="text-xs text-slate-500">Recent requests</span>
+                <article className="surface p-4 transition hover:-translate-y-0.5 hover:shadow-md">
+                  <span className="grid h-9 w-9 place-items-center bg-rose-50 text-msi-red"><Workflow size={17} /></span>
+                  <b className="mt-4 block text-2xl font-semibold leading-none text-slate-900">{requests.length}</b>
+                  <span className="mt-2 block text-[11px] font-medium text-slate-500">Recent requests</span>
                 </article>
-                <article className="surface p-4">
-                  <Users />
-                  <b className="mt-3 block text-2xl capitalize">{accountRoleLabel}</b>
-                  <span className="text-xs text-slate-500">Assigned role</span>
+                <article className="surface p-4 transition hover:-translate-y-0.5 hover:shadow-md">
+                  <span className="grid h-9 w-9 place-items-center bg-blue-50 text-blue-700"><Users size={17} /></span>
+                  <b className="mt-4 block truncate text-lg font-semibold capitalize leading-none text-slate-900">{accountRoleLabel}</b>
+                  <span className="mt-2.5 block text-[11px] font-medium text-slate-500">Assigned role</span>
                 </article>
-                <article className="surface p-4">
-                  <ShieldIcon />
-                  <b className="mt-3 block text-2xl">{isAdmin ? "All" : "Scoped"}</b>
-                  <span className="text-xs text-slate-500">Workspace access</span>
+                <article className="surface p-4 transition hover:-translate-y-0.5 hover:shadow-md">
+                  <span className="grid h-9 w-9 place-items-center bg-emerald-50 text-emerald-700"><ShieldCheck size={17} /></span>
+                  <b className="mt-4 block text-2xl font-semibold leading-none text-slate-900">{isAdmin ? "All" : "Scoped"}</b>
+                  <span className="mt-2 block text-[11px] font-medium text-slate-500">Workspace access</span>
                 </article>
               </div>
 
               <section className="surface mt-5">
-                <div className="border-b border-slate-100 p-4">
+                <div className="border-b border-slate-100 px-5 py-4">
                   <h2 className="text-sm font-semibold text-slate-900">{department.name} activity at a glance</h2>
-                  <p className="mt-1 text-[11px] text-slate-500">Current work status and recent department requests.</p>
+                  <p className="mt-0.5 text-[11px] text-slate-500">Current work status and recent department requests.</p>
                 </div>
-                <div className="grid gap-4 p-4 lg:grid-cols-2">
+                <div className="grid gap-5 p-5 lg:grid-cols-2">
                   <div>
-                    <h3 className="mb-2 text-xs font-semibold text-slate-800">Task status</h3>
-                    <div className="grid grid-cols-2 gap-2">
-                      {(["Not started", "In progress", "Pending review", "On hold", "Completed"] as const).map((status) => (
-                        <div key={status} className="border border-slate-100 p-3">
-                          <b className="block text-lg text-slate-900">{tasks.filter((task) => task.status === status).length}</b>
-                          <span className="text-[10px] text-slate-500">{status}</span>
-                        </div>
-                      ))}
+                    <h3 className="mb-3 text-xs font-semibold text-slate-800">Task status</h3>
+                    <div className="space-y-2.5">
+                      {([
+                        ["Not started", "bg-slate-400"],
+                        ["In progress", "bg-blue-600"],
+                        ["Pending review", "bg-amber-500"],
+                        ["On hold", "bg-violet-500"],
+                        ["Completed", "bg-emerald-600"],
+                      ] as const).map(([status, barColor]) => {
+                        const count = tasks.filter((task) => task.status === status).length;
+                        const pct = tasks.length ? Math.round((count / tasks.length) * 100) : 0;
+                        return (
+                          <div key={status}>
+                            <div className="mb-1 flex items-center justify-between text-[11px]">
+                              <span className="text-slate-600">{status}</span>
+                              <b className="tabular-nums text-slate-800">{count}</b>
+                            </div>
+                            <div className="h-1.5 overflow-hidden bg-slate-100">
+                              <div className={`h-full transition-all duration-500 ${barColor}`} style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                    <button onClick={() => { const work = workspaceTabs.find((tab) => tab.target === "work"); if (work) openWorkspaceTab(work); }} className="btn-secondary mt-3">
+                    <button onClick={() => { const work = workspaceTabs.find((tab) => tab.target === "work"); if (work) openWorkspaceTab(work); }} className="btn-secondary mt-4 h-8 text-xs">
                       Open task management
                     </button>
                   </div>
                   <div>
-                    <h3 className="mb-2 text-xs font-semibold text-slate-800">Recent department requests</h3>
+                    <h3 className="mb-3 text-xs font-semibold text-slate-800">Recent department requests</h3>
                     {requests
                       .filter((request: any) => request.source_code === department.code || request.target_code === department.code || request.source_name === department.name || request.target_name === department.name)
-                      .slice(0, 4)
+                      .slice(0, 5)
                       .map((request: any) => (
-                        <button key={request.id} onClick={() => openReserved("requests")} className="flex w-full items-center justify-between gap-3 border-b border-slate-100 py-2 text-left">
+                        <button key={request.id} onClick={() => openReserved("requests")} className="flex w-full items-center justify-between gap-3 border-b border-slate-100 py-2.5 text-left transition hover:bg-slate-50/70">
                           <span className="min-w-0">
-                            <b className="block truncate text-[10px] text-slate-800">{request.title}</b>
-                            <small className="text-[9px] text-slate-500">{request.reference}</small>
+                            <b className="block truncate text-xs font-medium text-slate-800">{request.title}</b>
+                            <small className="text-[10px] text-slate-500">{request.reference}</small>
                           </span>
-                          <span className="shrink-0 text-[9px] font-medium text-slate-500">{String(request.status).replaceAll("_", " ")}</span>
+                          <span className="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium capitalize text-slate-600">{String(request.status).replaceAll("_", " ")}</span>
                         </button>
                       ))}
                     {!requests.some((request: any) => request.source_code === department.code || request.target_code === department.code || request.source_name === department.name || request.target_name === department.name) && (
-                      <p className="py-5 text-center text-[10px] text-slate-400">No recent department requests.</p>
+                      <p className="py-8 text-center text-xs text-slate-400">No recent department requests.</p>
                     )}
-                    <button onClick={() => openReserved("requests")} className="btn-secondary mt-3">
+                    <button onClick={() => openReserved("requests")} className="btn-secondary mt-4 h-8 text-xs">
                       Open department requests
                     </button>
                   </div>
                 </div>
               </section>
-            </>
+            </div>
           )}
 
           {view === "work" && (
@@ -646,7 +703,7 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
               onFilter={setFilter}
               onQuery={setQuery}
               onNew={() => setCreate(true)}
-              onOpenTask={() => {}}
+              onOpenTask={(task) => setSelectedTask(task)}
             />
           )}
 
@@ -720,47 +777,124 @@ export function AppShell({ user, initialDepartmentCode = "HRA", assignedOnly = f
           {view === "profile" && <ProfilePage user={user} department={department} isPlatformAdmin={isAdmin} onBack={() => { const home = workspaceTabs.find((tab) => tab.kind === "main") || workspaceTabs[0]; if (home) openWorkspaceTab(home); }} />}
 
           {create && (
-            <div className="fixed inset-0 z-50 grid place-items-center bg-slate-950/40 p-4">
-              <form onSubmit={createTask} className="surface w-full max-w-lg p-5">
-                <div className="flex justify-between">
-                  <h2 className="font-semibold">New {department.name} work item</h2>
-                  <button type="button" onClick={() => setCreate(false)}>
+            <div
+              className="anim-backdrop-in fixed inset-0 z-50 grid place-items-center bg-slate-950/40 p-4 backdrop-blur-[2px]"
+              role="presentation"
+              onMouseDown={(event) => { if (event.target === event.currentTarget) setCreate(false); }}
+            >
+              <form onSubmit={createTask} className="surface anim-modal-in w-full max-w-lg overflow-hidden shadow-2xl">
+                <div className="h-[2px] w-full bg-[#E21521]" />
+                <div className="p-5">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                    <h2 className="text-sm font-semibold text-slate-900">New {department.name} work item</h2>
+                    <button type="button" aria-label="Close" onClick={() => setCreate(false)} className="grid h-7 w-7 place-items-center text-slate-400 hover:bg-slate-50 hover:text-slate-700">
+                      <X size={16} />
+                    </button>
+                  </div>
+                  <label className="field-label mt-4">Title</label>
+                  <input name="title" required className="field" placeholder="Enter work item title" />
+                  <label className="field-label mt-3">Description</label>
+                  <textarea name="description" className="field min-h-20 py-2" placeholder="Describe the task and expected outcome" />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="field-label mt-3">Category</label>
+                      <input name="category" className="field" defaultValue="General" />
+                    </div>
+                    <div>
+                      <label className="field-label mt-3">Priority</label>
+                      <select name="priority" className="field">
+                        <option>normal</option>
+                        <option>low</option>
+                        <option>high</option>
+                        <option>critical</option>
+                      </select>
+                    </div>
+                  </div>
+                  <label className="field-label mt-3">Due date</label>
+                  <input name="dueDate" type="date" className="field" />
+                  <div className="mt-5 flex justify-end gap-2">
+                    <button type="button" onClick={() => setCreate(false)} className="btn-secondary">Cancel</button>
+                    <button disabled={busy} className="btn-primary">
+                      {busy ? "Saving…" : "Create work item"}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          )}
+
+          {selectedTask && (
+            <div
+              className="anim-backdrop-in fixed inset-0 z-50 flex justify-end bg-slate-950/35 backdrop-blur-[1px]"
+              onClick={() => setSelectedTask(null)}
+            >
+              <aside
+                role="dialog"
+                aria-modal="true"
+                aria-label={selectedTask.title}
+                onClick={(event) => event.stopPropagation()}
+                className="anim-drawer-in flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white shadow-2xl"
+              >
+                <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4">
+                  <div className="min-w-0 pr-3">
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-msi-red">{selectedTask.reference} · {selectedTask.category}</p>
+                    <h2 className="mt-1 text-base font-semibold leading-snug text-slate-900">{selectedTask.title}</h2>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <StatusBadge value={selectedTask.status} />
+                      <PriorityLabel value={selectedTask.priority} />
+                    </div>
+                  </div>
+                  <button type="button" aria-label="Close work item" onClick={() => setSelectedTask(null)} className="grid h-8 w-8 shrink-0 place-items-center text-slate-400 hover:bg-slate-50 hover:text-slate-700">
                     <X size={16} />
                   </button>
                 </div>
-                <label className="field-label mt-4">Title</label>
-                <input name="title" required className="field" />
-                <label className="field-label mt-3">Description</label>
-                <textarea name="description" className="field min-h-20" />
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="field-label mt-3">Category</label>
-                    <input name="category" className="field" defaultValue="General" />
+                <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="border border-slate-200 bg-slate-50/70 p-3">
+                      <span className="text-[10px] text-slate-400">Owner</span>
+                      <b className="mt-1 block text-slate-800">{selectedTask.owner || "—"}</b>
+                    </div>
+                    <div className="border border-slate-200 bg-slate-50/70 p-3">
+                      <span className="text-[10px] text-slate-400">Due date</span>
+                      <b className="mt-1 block text-slate-800">{selectedTask.dueDate || "—"}</b>
+                    </div>
                   </div>
                   <div>
-                    <label className="field-label mt-3">Priority</label>
-                    <select name="priority" className="field">
-                      <option>normal</option>
-                      <option>low</option>
-                      <option>high</option>
-                      <option>critical</option>
-                    </select>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-slate-600">Progress</span>
+                      <b className="tabular-nums text-slate-900">{selectedTask.progress}%</b>
+                    </div>
+                    <div className="h-2 overflow-hidden bg-slate-100">
+                      <div className="h-full bg-msi-red transition-all duration-300" style={{ width: `${selectedTask.progress}%` }} />
+                    </div>
                   </div>
+                  {selectedTask.description && (
+                    <div className="border border-slate-200 p-3">
+                      <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">Description</span>
+                      <p className="mt-1.5 whitespace-pre-wrap leading-5 text-slate-700">{selectedTask.description}</p>
+                    </div>
+                  )}
+                  {selectedTask.pendingReason && (
+                    <div className="border border-amber-200 bg-amber-50 p-3">
+                      <span className="block text-[10px] font-semibold uppercase tracking-wide text-amber-800">Pending reason</span>
+                      <p className="mt-1 text-amber-900">{selectedTask.pendingReason}</p>
+                    </div>
+                  )}
+                  {selectedTask.nextAction && (
+                    <div className="border border-slate-200 p-3">
+                      <span className="block text-[10px] font-semibold uppercase tracking-wide text-slate-400">Next action</span>
+                      <p className="mt-1 text-slate-700">{selectedTask.nextAction}</p>
+                    </div>
+                  )}
                 </div>
-                <label className="field-label mt-3">Due date</label>
-                <input name="dueDate" type="date" className="field" />
-                <button disabled={busy} className="btn-primary mt-4 w-full">
-                  {busy ? "Saving…" : "Create work item"}
-                </button>
-              </form>
+                <div className="border-t border-slate-200 bg-slate-50/70 px-5 py-3 text-right">
+                  <button type="button" onClick={() => setSelectedTask(null)} className="btn-secondary h-8 text-xs">Close</button>
+                </div>
+              </aside>
             </div>
           )}
         </main>
       </div>
     </div>
   );
-}
-
-function ShieldIcon() {
-  return <span className="text-lg">⌑</span>;
 }

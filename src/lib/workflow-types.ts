@@ -139,7 +139,7 @@ export type NodeTypeDefinition = {
 };
 
 export const NODE_TYPES: NodeTypeDefinition[] = [
-  { type: "start", label: "Start", group: "Flow", description: "Workflow entry point", defaultConfig: {} },
+  { type: "start", label: "Trigger", group: "Flow", description: "Workflow entry point", defaultConfig: {} },
   { type: "end", label: "End", group: "Flow", description: "Workflow completion", defaultConfig: {} },
   { type: "user_action", label: "User Action", group: "People", description: "A person completes a task", defaultConfig: { owner: "", department: "", role: "", permissions: { roles: "", departments: "" } } },
   { type: "department", label: "Department", group: "People", description: "Route work to a department", defaultConfig: { department: "", owner: "", permissions: { roles: "", departments: "" } } },

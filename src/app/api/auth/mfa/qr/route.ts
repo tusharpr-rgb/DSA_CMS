@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import QRCode from "qrcode";
 import { NextResponse } from "next/server";
 import { readMfaPending } from "@/lib/auth";
 import { database } from "@/lib/db";
@@ -18,33 +18,8 @@ export async function GET() {
     if (!mfa) return NextResponse.json({ error: "Authenticator setup is no longer pending." }, { status: 409 });
 
     const uri = authenticatorUri(decryptTotpSecret(mfa.secret_ciphertext), pending.email, pending.departmentCode);
-    const python = `import sys
-import qrcode
-import qrcode.image.svg
-uri = sys.stdin.read(2049)
-if not uri.startswith("otpauth://totp/") or len(uri) > 2048:
-    raise SystemExit(2)
-image = qrcode.make(uri, image_factory=qrcode.image.svg.SvgPathImage, box_size=6, border=4)
-sys.stdout.buffer.write(image.to_string())`;
-
-    const svg = await new Promise<Buffer>((resolve, reject) => {
-      const executable = process.env.PYTHON_PATH || (process.platform === "win32" ? "python" : "python3");
-      const child = spawn(executable, ["-c", python], { stdio: ["pipe", "pipe", "pipe"] });
-      const chunks: Buffer[] = [];
-      const errors: Buffer[] = [];
-      let size = 0;
-      child.stdout.on("data", (chunk: Buffer) => {
-        size += chunk.length;
-        if (size > 512_000) { child.kill(); reject(new Error("QR output exceeded its size limit.")); return; }
-        chunks.push(chunk);
-      });
-      child.stderr.on("data", (chunk: Buffer) => errors.push(chunk));
-      child.on("error", reject);
-      child.on("close", (code) => code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(Buffer.concat(errors).toString("utf8").slice(0, 300) || "QR generator failed.")));
-      child.stdin.end(uri, "utf8");
-    });
-
-    return new NextResponse(new Uint8Array(svg), {
+    const svg = await QRCode.toString(uri, { type: "svg", errorCorrectionLevel: "M", margin: 2, width: 256 });
+    return new NextResponse(svg, {
       headers: {
         "Content-Type": "image/svg+xml; charset=utf-8",
         "Cache-Control": "private, no-store, max-age=0",

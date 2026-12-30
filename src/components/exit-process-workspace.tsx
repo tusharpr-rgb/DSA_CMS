@@ -5,6 +5,7 @@ import { Download, FileText, FolderKanban, History, Mail, RefreshCw, RotateCcw, 
 import type { ExitView } from "@/lib/workspace-navigation";
 import { WorkflowProgressDiagram } from "@/components/workflow-context";
 import type { WorkflowDefinition, WorkflowNodeState } from "@/lib/workflow-types";
+import { useToastSignal, notifyToast } from "@/components/common/toast-provider";
 
 type ExitCase = {
   reference: string;
@@ -188,6 +189,8 @@ export function ExitProcessWorkspace({ panel, onPanelChange }: { panel?: ExitVie
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  useToastSignal(error, "error", () => setError(""));
+  useToastSignal(message, "success", () => setMessage(""));
 
   async function loadCases(query = search, statusValue = caseStatusFilter) {
     const rows = await requestJson<ExitCase[]>(`cases?q=${encodeURIComponent(query)}&status_filter=${encodeURIComponent(statusValue)}`);
@@ -635,9 +638,6 @@ export function ExitProcessWorkspace({ panel, onPanelChange }: { panel?: ExitVie
           </button>
         ))}
       </div>
-
-      {error && <div role="alert" className="fixed right-4 top-4 z-[90] flex w-[min(400px,calc(100vw-2rem))] items-start gap-3 border border-rose-200 bg-white px-4 py-3 text-sm text-rose-700 shadow-xl"><span className="min-w-0 flex-1 leading-5">{error}</span><button type="button" aria-label="Close error" onClick={() => setError("")} className="shrink-0 text-rose-500">✕</button></div>}
-      {message && <div role="status" className="fixed right-4 top-4 z-[90] flex w-[min(400px,calc(100vw-2rem))] items-start gap-3 border border-emerald-200 bg-white px-4 py-3 text-sm text-emerald-700 shadow-xl"><span className="min-w-0 flex-1 leading-5">{message}</span><button type="button" aria-label="Close message" onClick={() => setMessage("")} className="shrink-0 text-emerald-600">✕</button></div>}
 
       {view === "cases" && (
         <div className="grid gap-4 xl:grid-cols-[minmax(300px,0.8fr)_minmax(0,1.5fr)]">
@@ -1152,8 +1152,8 @@ export function ExitProcessWorkspace({ panel, onPanelChange }: { panel?: ExitVie
         )
       )}
 
-      {inviteOpen && <div className="fixed inset-0 z-[95] grid place-items-center bg-slate-950/40 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setInviteOpen(false); setInviteResult(null); } }}>
-        <section role="dialog" aria-modal="true" aria-label="Create exit form invitation" className="relative w-full max-w-md border border-slate-200 bg-white p-5 shadow-2xl sm:p-6">
+      {inviteOpen && <div className="anim-backdrop-in fixed inset-0 z-[95] grid place-items-center bg-slate-950/40 p-4 backdrop-blur-[2px]" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setInviteOpen(false); setInviteResult(null); } }}>
+        <section role="dialog" aria-modal="true" aria-label="Create exit form invitation" className="surface anim-modal-in relative w-full max-w-md overflow-hidden shadow-2xl"><div className="h-[2px] w-full bg-[#E21521]"/><div className="p-5 sm:p-6">
           <button type="button" aria-label="Close invitation popup" onClick={() => { setInviteOpen(false); setInviteResult(null); }} className="absolute right-3 top-3 grid h-8 w-8 place-items-center text-slate-400 hover:bg-slate-50">✕</button>
           <div className="flex items-center gap-2"><span className="grid h-9 w-9 place-items-center bg-rose-50 text-msi-red"><UserPlus size={17} /></span><div><h2 className="text-sm font-semibold">Send exit form invitation</h2><p className="mt-0.5 text-[10px] text-slate-500">Create a one-time secure link for the employee exit form.</p></div></div>
           {inviteResult ? <div className="mt-4 border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
@@ -1162,7 +1162,7 @@ export function ExitProcessWorkspace({ panel, onPanelChange }: { panel?: ExitVie
             {inviteResult.invitation_url && <div className="mt-2">
               <p className="text-slate-500">Secure one-time link (valid until {formatDateTime(inviteResult.expires_at)}):</p>
               <code className="mt-1 block break-all bg-white p-2 text-[10px] text-slate-700 ring-1 ring-slate-200">{inviteResult.invitation_url}</code>
-              <button type="button" className="btn-secondary mt-2 h-7 text-[10px]" onClick={() => void navigator.clipboard?.writeText(inviteResult.invitation_url || "")}>Copy link</button>
+              <button type="button" className="btn-secondary mt-2 h-7 text-[10px]" onClick={() => { void navigator.clipboard?.writeText(inviteResult.invitation_url || ""); notifyToast("Invitation link copied to clipboard.", "success"); }}>Copy link</button>
             </div>}
             <div className="mt-3 flex justify-end gap-2"><button type="button" className="btn-secondary h-8 text-[10px]" onClick={() => { setInviteResult(null); setInviteName(""); setInviteEmail(""); }}>Send another</button><button type="button" className="btn-primary h-8 text-[10px]" onClick={() => { setInviteOpen(false); setInviteResult(null); }}>Done</button></div>
           </div> : <form className="mt-4 space-y-3" onSubmit={(event) => void createInvitation(event)}>
@@ -1170,7 +1170,7 @@ export function ExitProcessWorkspace({ panel, onPanelChange }: { panel?: ExitVie
             <label><span className="field-label">Employee email *</span><input className="field" type="email" required value={inviteEmail} onChange={(event) => setInviteEmail(event.target.value)} placeholder="name@company.com" /></label>
             <button type="submit" className="btn-primary" disabled={busy}><Send size={13} />{busy ? "Creating…" : "Create invitation"}</button>
           </form>}
-        </section>
+        </div></section>
       </div>}
     </section>
   );

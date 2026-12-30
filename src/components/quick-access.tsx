@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Building2, ChevronLeft, ChevronRight, RefreshCw, Search, ShieldCheck, UserRound } from "lucide-react";
+import { useToast } from "@/components/common/toast-provider";
 
 type QuickUser = { id: string; name: string; email: string; role_key: string; role_name: string; department_code: string | null; department_name: string | null; status: string };
 
@@ -9,9 +10,9 @@ const roleLabels: Record<string, string> = { super_admin: "Super Admin", directo
 const PAGE_SIZE = 25;
 
 export function QuickAccessPanel() {
+  const toast = useToast();
   const [users, setUsers] = useState<QuickUser[]>([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("all");
   const [roleFilter, setRoleFilter] = useState("all");
@@ -19,25 +20,26 @@ export function QuickAccessPanel() {
   const [opening, setOpening] = useState("");
 
   async function load() {
-    setLoading(true); setError("");
+    setLoading(true);
     try {
       const response = await fetch("/api/auth/quick-access", { cache: "no-store" });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Users could not be loaded.");
       setUsers(data);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Users could not be loaded."); }
+    } catch (reason) { toast.push(reason instanceof Error ? reason.message : "Users could not be loaded.", "error"); }
     finally { setLoading(false); }
   }
   useEffect(() => { void load(); }, []);
 
   async function openAs(user: QuickUser) {
-    setOpening(user.id); setError("");
+    setOpening(user.id);
     try {
       const response = await fetch("/api/auth/quick-access", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ userId: user.id, departmentCode: user.department_code || "" }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Access could not be opened.");
+      toast.push(`Opening workspace as ${user.name}…`, "success", 2500);
       window.location.assign("/");
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Access could not be opened."); setOpening(""); }
+    } catch (reason) { toast.push(reason instanceof Error ? reason.message : "Access could not be opened.", "error"); setOpening(""); }
   }
 
   const departments = useMemo(() => {
@@ -120,7 +122,6 @@ export function QuickAccessPanel() {
       </div>
     </section>
     <p className="flex items-center gap-1.5 text-[10px] text-slate-400"><ShieldCheck size={12}/> Quick access keeps a secure Super Admin session cookie so you can return without signing in again.</p>
-    {error && <div role="alert" className="fixed right-4 top-4 z-[95] flex w-[min(400px,calc(100vw-2rem))] items-start gap-3 border border-rose-200 bg-white px-4 py-3 text-sm text-rose-700 shadow-xl"><span className="min-w-0 flex-1">{error}</span><button type="button" onClick={() => setError("")} className="shrink-0">✕</button></div>}
   </div>;
 }
 

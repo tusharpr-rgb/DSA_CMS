@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
+import { BrandLogo } from "@/components/common/brand-logo";
 import { ImpersonationBanner } from "@/components/quick-access";
 import { readSession } from "@/lib/auth";
 import { database } from "@/lib/db";
@@ -85,12 +86,15 @@ export default async function DepartmentWorkspacePage({ params }: { params: Prom
 
 function Denied({ title, body, href }: { title: string; body: string; href?: string }) {
   return (
-    <main className="grid min-h-screen place-items-center bg-slate-50 p-6">
-      <section className="surface max-w-md p-7 text-center">
-        <img src="/brand/variation-2a.png" alt="Mahavir Shree International" className="mx-auto mb-7 h-auto w-full max-w-[280px]" />
-        <h1 className="text-lg font-semibold">{title}</h1>
-        <p className="mt-2 text-sm text-slate-500">{body}</p>
-        <a className="btn-secondary mt-5" href={href || "/"}>Back to your workspace</a>
+    <main className="msi-auth-bg grid min-h-screen place-items-center p-6">
+      <section className="surface anim-modal-in w-full max-w-md overflow-hidden text-center shadow-xl">
+        <div className="h-[2.5px] w-full bg-[#E21521]" />
+        <div className="p-7">
+          <BrandLogo variant="full" className="mx-auto mb-6 w-[240px]" />
+          <h1 className="text-lg font-semibold text-slate-900">{title}</h1>
+          <p className="mt-2 text-sm text-slate-500">{body}</p>
+          <a className="btn-secondary mt-5" href={href || "/"}>Back to your workspace</a>
+        </div>
       </section>
     </main>
   );

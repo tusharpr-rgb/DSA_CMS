@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { EmployeeFields, emptyForm, postJson, type EmployeeForm } from "@/components/exit-public-forms";
+import { BrandLogo } from "@/components/common/brand-logo";
+import { ThemeToggle } from "@/components/common/theme-toggle";
+import { useToast } from "@/components/common/toast-provider";
 
 type TrackProgress = { stage: string; done: boolean; on: string };
 type TrackEmployee = { name: string; code: string; department: string; designation: string; date_of_joining: string; last_working_date: string; reason_for_leaving: string; personal_email: string; personal_mobile: string };
@@ -34,52 +37,52 @@ function ProgressList({ progress }: { progress: TrackProgress[] }) {
 }
 
 export function ExitTracker() {
+  const toast = useToast();
   const [pin, setPin] = useState("");
   const [tracking, setTracking] = useState<TrackResult | null>(null);
   const [correcting, setCorrecting] = useState(false);
   const [form, setForm] = useState<EmployeeForm>(emptyForm);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
 
   async function track(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setBusy(true); setError(""); setMessage("");
+    setBusy(true);
     try {
       const result = await postJson<TrackResult>("public/track", { pin: pin.trim() });
       setTracking(result); setCorrecting(false);
       try { sessionStorage.setItem(`public-case-pin:${result.reference}`, pin.trim()); } catch { /* ignore */ }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Request status could not be loaded."); setTracking(null);
+      toast.push(caught instanceof Error ? caught.message : "Request status could not be loaded.", "error");
+      setTracking(null);
     } finally { setBusy(false); }
   }
 
   async function resubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!tracking) return;
-    setBusy(true); setError("");
+    setBusy(true);
     try {
       await postJson(`public/exit-requests/${encodeURIComponent(tracking.reference)}/resubmit`, { reference: tracking.reference, pin, data: form });
       const refreshed = await postJson<TrackResult>("public/track", { pin: pin.trim() });
       setTracking(refreshed); setCorrecting(false);
-      setMessage("Correction submitted. Your request is back in HR verification.");
+      toast.push("Correction submitted. Your request is back in HR verification.", "success");
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "The correction could not be submitted.");
+      toast.push(caught instanceof Error ? caught.message : "The correction could not be submitted.", "error");
     } finally { setBusy(false); }
   }
 
   return <main className="min-h-screen bg-msi-canvas p-4 text-msi-ink sm:p-8">
-    <section className="surface mx-auto max-w-5xl p-4 sm:p-7">
-      <div className="flex flex-wrap items-center justify-between gap-2"><a href="/exit-form" className="text-xs font-medium text-slate-500 hover:text-msi-red">← Exit form</a><span className="text-[10px] text-slate-400">Mahavir Shree International · Employee Exit</span></div>
+    <section className="surface anim-fade-up mx-auto max-w-5xl overflow-hidden">
+      <div className="h-[2.5px] w-full bg-[#E21521]" />
+      <div className="p-4 sm:p-7">
+      <div className="flex flex-wrap items-center justify-between gap-2"><BrandLogo variant="lockup" markClassName="h-8 w-8" compact /><div className="flex items-center gap-2"><a href="/exit-form" className="text-xs font-medium text-slate-500 hover:text-msi-red">← Exit form</a><ThemeToggle /></div></div>
       <p className="mt-5 text-[10px] font-semibold uppercase tracking-widest text-msi-red">Employee Exit</p>
-      <h1 className="mt-1 text-2xl font-semibold">Track your exit request</h1>
+      <h1 className="mt-1 text-2xl font-semibold text-slate-900">Track your exit request</h1>
       <p className="mt-1 text-xs text-slate-500">Enter the 8-digit tracking PIN you received when you submitted the form. No reference number is needed.</p>
       <form className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={(event) => void track(event)}>
         <label className="sm:w-72"><span className="field-label">Tracking PIN</span><input className="field tracking-widest" required inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={12} value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))} placeholder="8-digit PIN"/></label>
-        <button className="btn-primary h-10 sm:w-44" disabled={busy}>{busy ? "Checking…" : "Check status"}</button>
+        <button className="btn-primary h-9 sm:w-44" disabled={busy}>{busy ? "Checking…" : "Check status"}</button>
       </form>
-      {error && <p role="alert" className="mt-4 border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">{error}</p>}
-      {message && <p role="status" className="mt-4 border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800">{message}</p>}
       {tracking && <div className="mt-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
           <div><span className="text-[9px] uppercase tracking-wide text-slate-400">Reference</span><b className="block font-mono text-lg">{tracking.reference}</b></div>
@@ -99,26 +102,29 @@ export function ExitTracker() {
         {tracking.status === "returned" && <button className="btn-primary" type="button" onClick={() => setCorrecting(!correcting)}>{correcting ? "Close correction form" : "Correct and resubmit"}</button>}
         {correcting && <form onSubmit={(event) => void resubmit(event)}><p className="mb-3 text-xs text-slate-500">Enter the employee details again to resubmit the corrected request.</p><EmployeeFields value={form} onChange={setForm}/><button className="btn-primary mt-4" disabled={busy}>{busy ? "Submitting…" : "Resubmit correction"}</button></form>}
       </div>}
+      </div>
     </section>
   </main>;
 }
 
 export function ExitCaseView({ reference }: { reference: string }) {
+  const toast = useToast();
   const [pin, setPin] = useState("");
   const [data, setData] = useState<TrackResult | null>(null);
   const [needsPin, setNeedsPin] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const storageKey = `public-case-pin:${reference}`;
 
   async function load(value: string) {
-    setBusy(true); setError("");
+    setBusy(true);
     try {
       const result = await postJson<TrackResult>("public/case/view", { reference, pin: value });
       setData(result); setNeedsPin(false);
       try { sessionStorage.setItem(storageKey, value); } catch { /* ignore */ }
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "This form could not be opened."); setNeedsPin(true); }
-    finally { setBusy(false); }
+    } catch (caught) {
+      toast.push(caught instanceof Error ? caught.message : "This form could not be opened.", "error");
+      setNeedsPin(true);
+    } finally { setBusy(false); }
   }
   useEffect(() => {
     let saved = "";
@@ -130,10 +136,11 @@ export function ExitCaseView({ reference }: { reference: string }) {
   const form = data?.employee_form || {};
   const sections = data?.sections || {};
   return <main className="min-h-screen bg-msi-canvas p-4 text-msi-ink sm:p-8">
-    <section className="surface mx-auto max-w-5xl p-4 sm:p-7">
-      <div className="flex flex-wrap items-center justify-between gap-2"><a href="/track" className="text-xs font-medium text-slate-500 hover:text-msi-red">← Track request</a><span className="font-mono text-[10px] text-slate-400">{reference}</span></div>
-      {error && <p role="alert" className="mt-4 border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">{error}</p>}
-      {needsPin && <form className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={(event) => { event.preventDefault(); void load(pin.trim()); }}><label className="sm:w-72"><span className="field-label">Tracking PIN</span><input className="field" required inputMode="numeric" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))} placeholder="8-digit PIN"/></label><button className="btn-primary h-10 sm:w-40" disabled={busy}>{busy ? "Checking…" : "Open form"}</button></form>}
+    <section className="surface anim-fade-up mx-auto max-w-5xl overflow-hidden">
+      <div className="h-[2.5px] w-full bg-[#E21521]" />
+      <div className="p-4 sm:p-7">
+      <div className="flex flex-wrap items-center justify-between gap-2"><a href="/track" className="text-xs font-medium text-slate-500 hover:text-msi-red">← Track request</a><div className="flex items-center gap-2"><span className="font-mono text-[10px] text-slate-400">{reference}</span><ThemeToggle /></div></div>
+      {needsPin && <form className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={(event) => { event.preventDefault(); void load(pin.trim()); }}><label className="sm:w-72"><span className="field-label">Tracking PIN</span><input className="field" required inputMode="numeric" value={pin} onChange={(event) => setPin(event.target.value.replace(/\D/g, ""))} placeholder="8-digit PIN"/></label><button className="btn-primary h-9 sm:w-40" disabled={busy}>{busy ? "Checking…" : "Open form"}</button></form>}
       {data && <>
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4"><div><p className="text-[10px] font-semibold uppercase tracking-widest text-msi-red">Submitted exit form</p><h1 className="mt-1 text-xl font-semibold">{data.employee?.name || reference}</h1><p className="mt-1 text-[11px] text-slate-500">{data.employee?.designation} · {data.employee?.department} · Last working {data.employee?.last_working_date || "—"}</p></div><StatusPill status={data.status}/></div>
         <div className="mt-5"><h2 className="mb-2 text-xs font-semibold">Progress</h2><ProgressList progress={data.progress || []}/></div>
@@ -144,6 +151,7 @@ export function ExitCaseView({ reference }: { reference: string }) {
         {data.attachments?.length > 0 && <div className="mt-5"><h2 className="mb-2 text-xs font-semibold">Uploaded documents</h2><ul className="divide-y border border-slate-100 text-[11px]">{data.attachments.map((file, index) => <li key={`${file.name}-${index}`} className="flex items-center justify-between gap-2 p-2.5"><span className="truncate">{file.name}</span><span className="shrink-0 text-slate-400">{Math.max(1, Math.round(file.size_bytes / 1024))} KB · {fmtDate(file.uploaded_at)}</span></li>)}</ul></div>}
         <div className="mt-6 border-t border-slate-100 pt-4 text-[10px] text-slate-400">Read-only view. For any correction in the form, contact HR & Administration.</div>
       </>}
+      </div>
     </section>
   </main>;
 }

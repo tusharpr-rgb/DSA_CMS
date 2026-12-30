@@ -58,8 +58,6 @@ services:
       EXIT_SMTP_USER: ${EXIT_SMTP_USER:-}
       EXIT_SMTP_PASSWORD: ${EXIT_SMTP_PASSWORD:-}
       EXIT_SMTP_FROM: ${EXIT_SMTP_FROM:-}
-    ports:
-      - "127.0.0.1:${EXIT_SERVICE_HOST_PORT:-8000}:8000"
     volumes:
       - msi-cmas-exit-uploads:/var/lib/dsa-exit/uploads
     depends_on:

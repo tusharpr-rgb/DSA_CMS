@@ -65,7 +65,7 @@ export function WorkflowDiagram({ diagram, source, onRegenerate, busy = false, g
         <span className="ml-auto text-slate-400">Click a step to see its settings</span>
       </div>
       <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_260px]">
-        <div className="overflow-auto border border-slate-200 bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:16px_16px]">
+        <div className="wf-dot-grid overflow-auto border border-slate-200 bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:16px_16px]">
           <div className="relative" style={{ width: canvasWidth, height: canvasHeight }}>
             <svg className="pointer-events-none absolute inset-0" width={canvasWidth} height={canvasHeight} aria-hidden="true">
               <defs><marker id="wf-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#94a3b8" /></marker></defs>

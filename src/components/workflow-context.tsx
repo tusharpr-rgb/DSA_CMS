@@ -89,7 +89,7 @@ export function WorkflowProgressDiagram({
         </div>
       </div>
       <div className="grid gap-3 p-3 xl:grid-cols-[minmax(0,1fr)_240px]">
-        <div className="overflow-auto border border-slate-200 bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:16px_16px]">
+        <div className="wf-dot-grid overflow-auto border border-slate-200 bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:16px_16px]">
           <div className="relative" style={{ width: layout.width, height: layout.height }}>
             <svg className="pointer-events-none absolute inset-0" width={layout.width} height={layout.height} aria-hidden="true">
               <defs><marker id="wfctx-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0L8 4L0 8Z" fill="#94a3b8" /></marker></defs>
